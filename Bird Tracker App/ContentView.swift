@@ -300,37 +300,87 @@ private struct ServerSetupView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Pair with a Notebook").font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Server address").font(.headline).accessibilityHidden(true)
+                TextField("Server address", text: $address, prompt: Text("https://…"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("One-time pairing code").font(.headline).accessibilityHidden(true)
+                SecureField("One-time pairing code", text: $pairingCode,
+                            prompt: Text("Paste pairing code"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                guidance.font(.callout)
+            }
+            status
+            Divider()
+            HStack {
+                Spacer()
+                cancelButton.keyboardShortcut(.cancelAction)
+                pairButton.keyboardShortcut(.defaultAction)
+            }
+        }
+        .frame(width: 420, alignment: .leading)
+        .padding(24)
+        .interactiveDismissDisabled(pairing)
+        #else
         NavigationStack {
             Form {
                 TextField("Server address (https://…)", text: $address)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
                 SecureField("One-time pairing code", text: $pairingCode)
-                Text("Create a code for the right notebook in Bird Tracker Admin. It expires after 15 minutes.")
-                    .foregroundStyle(.secondary)
-                if pairing { ProgressView("Pairing…") }
-                if let error { Text(error).foregroundStyle(.red) }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                guidance
+                status
             }
             .navigationTitle("Pair with a Notebook")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(pairing) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Pair") {
-                        pairing = true
-                        error = nil
-                        Task {
-                            defer { pairing = false }
-                            do {
-                                try await journal.pair(server: address, code: pairingCode)
-                                dismiss()
-                                await journal.sync()
-                            } catch { self.error = error.localizedDescription }
-                        }
-                    }.disabled(pairing || address.isEmpty || pairingCode.isEmpty)
-                }
+                ToolbarItem(placement: .cancellationAction) { cancelButton }
+                ToolbarItem(placement: .confirmationAction) { pairButton }
             }
         }
         .interactiveDismissDisabled(pairing)
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 240)
         #endif
+    }
+
+    private var guidance: some View {
+        Text("Create a code for the right notebook in Bird Tracker Admin. It expires after 15 minutes.")
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var status: some View {
+        if pairing { ProgressView("Pairing…") }
+        if let error {
+            Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel") { dismiss() }.disabled(pairing)
+    }
+
+    private var pairButton: some View {
+        Button("Pair") {
+            pairing = true
+            error = nil
+            Task {
+                defer { pairing = false }
+                do {
+                    try await journal.pair(server: address, code: pairingCode)
+                    dismiss()
+                    await journal.sync()
+                } catch { self.error = error.localizedDescription }
+            }
+        }.disabled(pairing || address.isEmpty || pairingCode.isEmpty)
     }
 }
