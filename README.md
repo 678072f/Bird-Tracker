@@ -14,7 +14,7 @@ sightings and counts distinct species rather than individual birds.
 3. Use **Log a Bird**, search a common or scientific name (for example, Northern
    Cardinal), choose the bird, and save without entering any details. Quit and
    relaunch to check persistence. The sighting should also appear in **Life List**.
-4. In a second sighting, expand **Optional Details** to test time without date or
+4. In a second sighting, use **Optional details** to test time without date or
    provide any combination of details. Tap the record to view details and the
    separate entry timestamp.
 
@@ -25,9 +25,14 @@ for your connected iPhone.
 
 ## Private sync
 
-Use **Sync → Pair with a Notebook** and enter the HTTPS origin and a one-time
-pairing code created for that notebook in the admin console. The returned device
-token stays in Keychain, keyed by server and notebook. With a connection
+Use **Sync → Set Up Sync** and enter the HTTPS server address. On your first
+device choose **Create** and enter your name, username, and password. Your
+server operator must enable private self-service creation first. On another
+device choose **Sign In** with the same username and password. To keep an
+existing notebook, choose **Set Up Notebook Login** on an already-paired
+device. You can still use an optional one-time code from **Connect Another
+Device**. The app stores the returned device token in Keychain, not the
+password. With a connection
 configured, the app syncs on entry to the foreground, after saving, and about
 every two minutes while active. **Sync Now** also retries immediately. No sync
 is promised while iOS suspends the app.

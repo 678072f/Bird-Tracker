@@ -98,6 +98,7 @@ struct JournalState: Codable {
     var syncedServer: String?
     var syncedNotebookId: String?
     var notebookName: String?
+    var notebookUsername: String?
 
     mutating func append(_ sighting: Sighting, species: Species) {
         historicalLabels[TaxonLabel(sighting)] = species
@@ -181,7 +182,8 @@ extension JournalState {
 
 enum JournalError: LocalizedError {
     case invalidCount, metadataTooLong, invalidServer, missingToken, server(Int), syncConflict, differentServer
-    case keychain(Int32), invalidResponse, syncInProgress, differentNotebook, invalidCode, invalidPairingCode, legacyNotebook
+    case keychain(Int32), invalidResponse, syncInProgress, differentNotebook, invalidCode, invalidPairingCode, legacyNotebook, invalidNotebookName, signupDisabled
+    case invalidLogin, invalidNewLogin, loginInUse, loginThrottled, loginNotAvailable
 
     var errorDescription: String? {
         switch self {
@@ -189,6 +191,13 @@ enum JournalError: LocalizedError {
         case .metadataTooLong: "Location can have up to 500 characters, and notes up to 4,000."
         case .invalidServer: "Enter a server address that starts with https://."
         case .missingToken: "Pair this device with a code from the admin console."
+        case .invalidLogin: "The notebook username or password is incorrect."
+        case .invalidNewLogin: "Use a 3–40 character username and a password of at least 15 characters."
+        case .loginInUse: "That username is unavailable or this notebook already has a sign-in."
+        case .loginThrottled: "Too many attempts. Wait a minute and try again."
+        case .loginNotAvailable: "This server may need an update before you can use notebook sign-in."
+        case .invalidNotebookName: "Enter a notebook name between 1 and 80 characters."
+        case .signupDisabled: "This server doesn’t allow new notebooks from the app. You can still connect with a pairing code."
         case .invalidCode: "Enter the 24-character pairing code."
         case .invalidPairingCode: "The pairing code was rejected. Ask for a fresh code."
         case .differentNotebook: "That code belongs to a different notebook. This device’s local records were kept."

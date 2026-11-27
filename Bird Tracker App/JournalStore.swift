@@ -13,6 +13,7 @@ final class JournalStore {
     private(set) var connectionMessage: String?
     var server: String { state.syncedNotebookId != nil ? state.syncedServer ?? "" : "" }
     var notebookName: String? { state.notebookName }
+    var notebookUsername: String? { state.notebookUsername }
 
     var availableUpdate: String? {
         guard let latestVersion, latestVersion != catalog?.version else { return nil }
@@ -39,21 +40,74 @@ final class JournalStore {
     }
 
     func pair(server input: String, code inputCode: String) async throws {
-        guard !isBusy else { throw JournalError.syncInProgress }
-        guard loadError == nil else { throw CocoaError(.fileWriteUnknown) }
-        let address = try SyncAddress(input)
-        let endpoint = address.url.absoluteString
-        if let linked = state.syncedServer, linked != endpoint { throw JournalError.differentServer }
         let code = inputCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard code.range(of: "^[A-Za-z0-9_-]{24}$", options: .regularExpression) != nil else {
             throw JournalError.invalidCode
         }
+        try await connect(server: input) { api in
+            do { return try await api.pair(code: code) }
+            catch JournalError.server(401) { throw JournalError.invalidPairingCode }
+        }
+    }
+
+    func createNotebook(server input: String, name inputName: String, username: String, password: String) async throws {
+        guard state.syncedNotebookId == nil else { throw JournalError.differentNotebook }
+        let name = inputName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...80).contains(name.unicodeScalars.count) else { throw JournalError.invalidNotebookName }
+        try await connect(server: input) { api in
+            do { return try await api.createNotebook(name: name, username: username, password: password) }
+            catch JournalError.server(403) { throw JournalError.signupDisabled }
+            catch { throw friendlyLoginError(error) }
+        }
+    }
+
+    func signIn(server input: String, username: String, password: String) async throws {
+        try await connect(server: input) { api in
+            do { return try await api.signIn(username: username, password: password) }
+            catch { throw friendlyLoginError(error) }
+        }
+    }
+
+    func addNotebookLogin(username: String, password: String) async throws {
+        guard !isBusy else { throw JournalError.syncInProgress }
+        let address = try SyncAddress(server)
+        guard let notebook = state.syncedNotebookId,
+              let token = try SyncKeychain.token(account: keychainAccount(address.url.absoluteString, notebook)) else {
+            throw JournalError.missingToken
+        }
         isBusy = true
         defer { isBusy = false }
-        let reply: PairingReply
+        let api = BirdAPI(address: address, token: token)
         do {
-            reply = try await BirdAPI(address: address, token: nil).pair(code: code)
-        } catch JournalError.server(401) { throw JournalError.invalidPairingCode }
+            let profile = try await api.profile()
+            guard profile.notebookId == notebook else { throw JournalError.differentNotebook }
+            let added = try await api.addLogin(username: username, password: password)
+            var next = state
+            next.notebookUsername = added
+            try persist(next)
+        } catch { throw friendlyLoginError(error) }
+    }
+
+    private func friendlyLoginError(_ error: Error) -> Error {
+        switch error {
+        case JournalError.server(401): return JournalError.invalidLogin
+        case JournalError.server(409): return JournalError.loginInUse
+        case JournalError.server(422): return JournalError.invalidNewLogin
+        case JournalError.server(429): return JournalError.loginThrottled
+        case JournalError.server(404): return JournalError.loginNotAvailable
+        default: return error
+        }
+    }
+
+    private func connect(server input: String, action: (BirdAPI) async throws -> PairingReply) async throws {
+        guard !isBusy else { throw JournalError.syncInProgress }
+        guard loadError == nil else { throw CocoaError(.fileWriteUnknown) }
+        let address = try SyncAddress(input)
+        let endpoint = address.url.absoluteString
+        try state.validateNotebook(server: endpoint, notebookId: state.syncedNotebookId ?? "")
+        isBusy = true
+        defer { isBusy = false }
+        let reply = try await action(BirdAPI(address: address, token: nil))
         var next = state
         try next.validateNotebook(server: endpoint, notebookId: reply.notebookId)
         next.syncedServer = endpoint
@@ -63,6 +117,21 @@ final class JournalStore {
         try persist(next)
         latestVersion = nil
         connectionMessage = nil
+    }
+
+    func deviceInvitation() async throws -> BirdAPI.DeviceInvitation {
+        guard !isBusy else { throw JournalError.syncInProgress }
+        let address = try SyncAddress(server)
+        guard let notebook = state.syncedNotebookId,
+              let token = try SyncKeychain.token(account: keychainAccount(address.url.absoluteString, notebook)) else {
+            throw JournalError.missingToken
+        }
+        isBusy = true
+        defer { isBusy = false }
+        let api = BirdAPI(address: address, token: token)
+        let profile = try await api.profile()
+        guard profile.notebookId == notebook else { throw JournalError.differentNotebook }
+        return try await api.newDeviceCode()
     }
 
     private func keychainAccount(_ origin: String, _ notebook: String) -> String {
@@ -96,11 +165,13 @@ final class JournalStore {
             var next = state
             next.syncedServer = endpoint
             next.notebookName = profile.displayName
+            next.notebookUsername = profile.username
             next.historicalLabels.merge(knownLabels) { local, _ in local }
             try next.merge(remote)
             // Pin this server before sending any records, including if the reply is lost.
             if next.syncedServer != state.syncedServer || next.sightings != state.sightings
-                || next.historicalLabels != state.historicalLabels || next.notebookName != state.notebookName {
+                || next.historicalLabels != state.historicalLabels || next.notebookName != state.notebookName
+                || next.notebookUsername != state.notebookUsername {
                 try persist(next)
             }
 

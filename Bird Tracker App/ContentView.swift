@@ -298,6 +298,8 @@ private struct SightingDetail: View {
 private struct SyncView: View {
     let journal: JournalStore
     @State private var showingSetup = false
+    @State private var showingInvite = false
+    @State private var showingLogin = false
 
     var body: some View {
         Form {
@@ -306,16 +308,22 @@ private struct SyncView: View {
                     Text("No server is connected. You can still log birds, search species, and view your life list offline.")
                 } else {
                     if let notebook = journal.notebookName { LabeledContent("Notebook", value: notebook) }
+                    if let username = journal.notebookUsername {
+                        LabeledContent("Username", value: username)
+                    } else {
+                        Button("Set Up Notebook Login") { showingLogin = true }.disabled(journal.isBusy)
+                    }
                     LabeledContent("Server", value: journal.server)
                     LabeledContent("Waiting to upload", value: "\(journal.state.pending.count)")
                     if let lastSync = journal.lastSync {
                         LabeledContent("Last sync", value: lastSync.formatted(date: .abbreviated, time: .shortened))
                     }
+                    Button("Connect Another Device") { showingInvite = true }.disabled(journal.isBusy)
                     Button("Sync Now") { Task { await journal.sync() } }.disabled(journal.isBusy)
                 }
                 if journal.isBusy { ProgressView("Connecting…") }
                 if let message = journal.connectionMessage { Text(message).foregroundStyle(.secondary) }
-                Button(journal.server.isEmpty ? "Pair with a Notebook" : "Pair This Device Again") {
+                Button(journal.server.isEmpty ? "Set Up Sync" : "Pair This Device Again") {
                     showingSetup = true
                 }.disabled(journal.isBusy)
             }
@@ -337,6 +345,8 @@ private struct SyncView: View {
         .sheet(isPresented: $showingSetup) {
             ServerSetupView(journal: journal, address: journal.server)
         }
+        .sheet(isPresented: $showingInvite) { DeviceInviteView(journal: journal) }
+        .sheet(isPresented: $showingLogin) { ExistingNotebookLoginView(journal: journal) }
     }
 }
 
@@ -345,6 +355,12 @@ private struct ServerSetupView: View {
     let journal: JournalStore
     @State var address: String
     @State private var pairingCode = ""
+    @State private var notebookName = ""
+    private enum SetupMode: Hashable { case signIn, create, code }
+    @State private var mode: SetupMode = .signIn
+    @State private var username = ""
+    @State private var password = ""
+    @State private var confirmation = ""
     @State private var pairing = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -352,7 +368,7 @@ private struct ServerSetupView: View {
     var body: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 16) {
-            Text("Pair with a Notebook").font(.title2.bold())
+            Text("Set Up Sync").font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Server address").font(.headline).accessibilityHidden(true)
@@ -360,12 +376,9 @@ private struct ServerSetupView: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("One-time pairing code").font(.headline).accessibilityHidden(true)
-                SecureField("One-time pairing code", text: $pairingCode,
-                            prompt: Text("Paste pairing code"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
+            setupChoice
+            VStack(alignment: .leading, spacing: 8) {
+                setupFields
                 guidance.font(.callout)
             }
             status
@@ -386,13 +399,12 @@ private struct ServerSetupView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                SecureField("One-time pairing code", text: $pairingCode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+                setupChoice
+                setupFields
                 guidance
                 status
             }
-            .navigationTitle("Pair with a Notebook")
+            .navigationTitle("Set Up Sync")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { cancelButton }
                 ToolbarItem(placement: .confirmationAction) { pairButton }
@@ -402,8 +414,31 @@ private struct ServerSetupView: View {
         #endif
     }
 
+    private var setupChoice: some View {
+        Picker("Notebook setup", selection: $mode) {
+            Text("Sign In").tag(SetupMode.signIn)
+            if journal.server.isEmpty { Text("Create").tag(SetupMode.create) }
+            Text("Use Code").tag(SetupMode.code)
+        }.pickerStyle(.segmented).disabled(pairing)
+    }
+
+    @ViewBuilder private var setupFields: some View {
+        if mode == .code {
+            SecureField("One-time pairing code", text: $pairingCode)
+                .textFieldStyle(.roundedBorder)
+        } else {
+            if mode == .create { TextField("Your name", text: $notebookName).textFieldStyle(.roundedBorder) }
+            LoginFields(username: $username, password: $password, confirmation: $confirmation,
+                        newPassword: mode == .create)
+        }
+    }
+
     private var guidance: some View {
-        Text("Create a code for the right notebook in Bird Tracker Admin. It expires after 15 minutes.")
+        Text(mode == .create
+             ? "Choose a username and password for your private notebook. Use them to sign in on another device."
+             : mode == .signIn
+             ? "Sign in with the username and password you set for this notebook."
+             : "Get a one-time code from Sync → Connect Another Device on an already-connected device.")
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -420,17 +455,146 @@ private struct ServerSetupView: View {
     }
 
     private var pairButton: some View {
-        Button("Pair") {
+        Button(mode == .create ? "Create Notebook" : mode == .signIn ? "Sign In" : "Connect") {
             pairing = true
             error = nil
             Task {
                 defer { pairing = false }
                 do {
-                    try await journal.pair(server: address, code: pairingCode)
+                    switch mode {
+                    case .create:
+                        try await journal.createNotebook(server: address, name: notebookName,
+                                                         username: username, password: password)
+                    case .signIn:
+                        try await journal.signIn(server: address, username: username, password: password)
+                    case .code:
+                        try await journal.pair(server: address, code: pairingCode)
+                    }
                     dismiss()
                     await journal.sync()
                 } catch { self.error = error.localizedDescription }
             }
-        }.disabled(pairing || address.isEmpty || pairingCode.isEmpty)
+        }.disabled(pairing || address.isEmpty || !canSubmit)
+    }
+
+    private var canSubmit: Bool {
+        switch mode {
+        case .code: return !pairingCode.isEmpty
+        case .signIn: return !username.isEmpty && !password.isEmpty
+        case .create: return !notebookName.isEmpty && !username.isEmpty && password.count >= 15 && password == confirmation
+        }
+    }
+}
+
+@MainActor
+private struct DeviceInviteView: View {
+    let journal: JournalStore
+    @State private var invitation: BirdAPI.DeviceInvitation?
+    @State private var error: String?
+    @State private var sending = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Connect Another Device").font(.title2.bold())
+            Text("On the other device, choose Connect to existing. Enter this server address and a one-time code.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text(journal.server).textSelection(.enabled)
+            if let invitation {
+                Text(invitation.code).font(.system(.headline, design: .monospaced)).textSelection(.enabled)
+                Text("This code is valid once and expires in \(invitation.expiresInSeconds / 60) minutes.")
+                    .foregroundStyle(.secondary)
+            }
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Button("Done") { dismiss() }.disabled(sending)
+                Spacer()
+                if sending { ProgressView().controlSize(.small) }
+                Button(invitation == nil ? "Generate Code" : "Generate Another") {
+                    sending = true
+                    error = nil
+                    Task {
+                        defer { sending = false }
+                        do { invitation = try await journal.deviceInvitation() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }.disabled(sending)
+            }
+        }
+        .padding(24)
+        #if os(macOS)
+        .frame(width: 460)
+        #endif
+        .interactiveDismissDisabled(sending)
+    }
+}
+
+private struct LoginFields: View {
+    @Binding var username: String
+    @Binding var password: String
+    @Binding var confirmation: String
+    let newPassword: Bool
+
+    var body: some View {
+        Group {
+            TextField("Username", text: $username)
+                #if os(iOS)
+                .textContentType(.username)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+                .textFieldStyle(.roundedBorder)
+            SecureField("Password", text: $password)
+                #if os(iOS)
+                .textContentType(newPassword ? .newPassword : .password)
+                #endif
+                .textFieldStyle(.roundedBorder)
+            if newPassword {
+                SecureField("Confirm password", text: $confirmation).textFieldStyle(.roundedBorder)
+                Text("Use at least 15 characters. A long passphrase works well.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ExistingNotebookLoginView: View {
+    let journal: JournalStore
+    @State private var username = ""
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var busy = false
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Set Up Notebook Login").font(.title2.bold())
+            Text("Set a login for this notebook without changing its sightings or paired devices.")
+                .fixedSize(horizontal: false, vertical: true)
+            LoginFields(username: $username, password: $password, confirmation: $confirmation, newPassword: true)
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Button("Cancel") { dismiss() }.disabled(busy)
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                Button("Save Login") {
+                    busy = true
+                    error = nil
+                    Task {
+                        defer { busy = false }
+                        do {
+                            try await journal.addNotebookLogin(username: username, password: password)
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }.disabled(busy || username.isEmpty || password.count < 15 || password != confirmation)
+            }
+        }
+        .padding(24)
+        #if os(macOS)
+        .frame(width: 460)
+        #endif
+        .interactiveDismissDisabled(busy)
     }
 }

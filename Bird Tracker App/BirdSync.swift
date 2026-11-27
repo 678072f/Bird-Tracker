@@ -42,6 +42,7 @@ struct NotebookProfile: Codable, Sendable {
     let notebookId: String
     let displayName: String
     let deviceId: String
+    let username: String?
 }
 
 struct PairingReply: Decodable, Sendable {
@@ -60,9 +61,45 @@ struct BirdAPI {
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(),
                                             delegateQueue: nil)
 
+    struct DeviceInvitation: Decodable {
+        let code: String
+        let expiresInSeconds: Int
+    }
+
+    func createNotebook(name: String, username: String, password: String) async throws -> PairingReply {
+        let reply: PairingReply = try await exchange(path: ["v1", "notebooks"], method: "POST",
+            body: JSONEncoder().encode(["displayName": name, "username": username, "password": password]))
+        return try validated(reply)
+    }
+
+    func signIn(username: String, password: String) async throws -> PairingReply {
+        let reply: PairingReply = try await exchange(path: ["v1", "login"], method: "POST",
+            body: JSONEncoder().encode(["username": username, "password": password]))
+        return try validated(reply)
+    }
+
+    func addLogin(username: String, password: String) async throws -> String {
+        struct Reply: Decodable { let username: String }
+        let reply: Reply = try await exchange(path: ["v1", "notebook-login"], method: "POST",
+            body: JSONEncoder().encode(["username": username, "password": password]))
+        return reply.username
+    }
+
+    func newDeviceCode() async throws -> DeviceInvitation {
+        let invitation: DeviceInvitation = try await exchange(path: ["v1", "pairing-codes"], method: "POST",
+            body: Data("{}".utf8))
+        guard invitation.code.range(of: "^[A-Za-z0-9_-]{24}$", options: .regularExpression) != nil,
+              invitation.expiresInSeconds > 0 else { throw JournalError.invalidResponse }
+        return invitation
+    }
+
     func pair(code: String) async throws -> PairingReply {
         let reply: PairingReply = try await exchange(path: ["v1", "pair"], method: "POST",
             body: JSONEncoder().encode(["code": code]))
+        return try validated(reply)
+    }
+
+    private func validated(_ reply: PairingReply) throws -> PairingReply {
         guard UUID(uuidString: reply.notebookId) != nil, UUID(uuidString: reply.deviceId) != nil,
               !reply.displayName.isEmpty, reply.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw JournalError.invalidResponse
