@@ -118,54 +118,73 @@ private struct AddSightingView: View {
     @State private var observedClock = Date()
     @State private var hasDate = false
     @State private var hasTime = false
-    @State private var showsDetails = false
     @State private var error: String?
 
     var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Log a Bird").font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Species (required)").font(.headline)
+                        speciesInput
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Optional details").font(.headline)
+                        Text("Leave any of these blank.").foregroundStyle(.secondary)
+                        observationInputs
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Location").font(.subheadline).accessibilityHidden(true)
+                            TextField("Location", text: $draft.location, prompt: Text("e.g. Backyard"))
+                                .labelsHidden().textFieldStyle(.roundedBorder)
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Count").font(.subheadline).accessibilityHidden(true)
+                            TextField("Count", text: $draft.count, prompt: Text("Number of birds seen"))
+                                .labelsHidden().textFieldStyle(.roundedBorder)
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Notes").font(.subheadline).accessibilityHidden(true)
+                            TextField("Notes", text: $draft.notes, prompt: Text("What stood out?"), axis: .vertical)
+                                .labelsHidden().textFieldStyle(.roundedBorder).lineLimit(2...4)
+                        }
+                    }
+                    errorMessage
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+            }
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(selected == nil)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 14)
+        }
+        .frame(width: 470)
+        .frame(idealHeight: 500, maxHeight: 560)
+        #else
         NavigationStack {
             Form {
-                Section("Species") {
-                    if let selected {
-                        SpeciesLabel(selected)
-                        Button("Change Species") { self.selected = nil }
-                    } else {
-                        TextField("Search common or scientific name", text: $query)
-                            .accessibilityIdentifier("speciesSearch")
-                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("Type a name to find a bird in the offline species catalog.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            let matches = catalog.search(query, limit: 40)
-                            if matches.isEmpty { Text("No matching species").foregroundStyle(.secondary) }
-                            ForEach(matches) { bird in
-                                Button { selected = bird } label: { SpeciesLabel(bird) }
-                                    .buttonStyle(.plain)
-                            }
-                            if matches.count == 40 {
-                                Text("Showing up to 40 matches. Type more to narrow the list.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                Section("Species (required)") { speciesInput }
+                Section {
+                    observationInputs
+                    TextField("Location", text: $draft.location, prompt: Text("e.g. Backyard"))
+                    TextField("Count", text: $draft.count, prompt: Text("Number of birds seen"))
+                        .keyboardType(.numberPad)
+                    TextField("Notes", text: $draft.notes, axis: .vertical).lineLimit(2...4)
+                } header: {
+                    Text("Optional details")
+                } footer: {
+                    Text("Leave any of these blank.")
                 }
-                if selected != nil {
-                    Section("Optional Details") {
-                        DisclosureGroup("Add date, time, location, count, or notes", isExpanded: $showsDetails) {
-                            Toggle("Include date seen", isOn: $hasDate)
-                            if hasDate { DatePicker("Date seen", selection: $observedDate, displayedComponents: .date) }
-                            Toggle("Include time seen", isOn: $hasTime)
-                            if hasTime { DatePicker("Time seen", selection: $observedClock, displayedComponents: .hourAndMinute) }
-                            TextField("Location", text: $draft.location)
-                            #if os(iOS)
-                            TextField("Count", text: $draft.count).keyboardType(.numberPad)
-                            #else
-                            TextField("Count", text: $draft.count)
-                            #endif
-                            TextField("Notes", text: $draft.notes, axis: .vertical).lineLimit(2...6)
-                        }
-                    }
-                }
-                if let error { Text(error).foregroundStyle(.red).accessibilityLabel(error) }
+                errorMessage
             }
             .navigationTitle("Log a Bird")
             .toolbar {
@@ -175,9 +194,41 @@ private struct AddSightingView: View {
                 }
             }
         }
-        #if os(macOS)
-        .frame(minWidth: 470, minHeight: 510)
         #endif
+    }
+
+    @ViewBuilder private var speciesInput: some View {
+        if let selected {
+            SpeciesLabel(selected)
+            Button("Change Species") { self.selected = nil }
+        } else {
+            TextField("Search common or scientific name", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("speciesSearch")
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let matches = catalog.search(query, limit: 12)
+                if matches.isEmpty { Text("No matching species").foregroundStyle(.secondary) }
+                ForEach(matches) { bird in
+                    Button { selected = bird } label: { SpeciesLabel(bird) }
+                        .buttonStyle(.plain)
+                }
+                if matches.count == 12 {
+                    Text("Showing up to 12 matches. Type more to narrow the list.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var observationInputs: some View {
+        Toggle("Add date seen", isOn: $hasDate)
+        if hasDate { DatePicker("Date seen", selection: $observedDate, displayedComponents: .date) }
+        Toggle("Add time seen", isOn: $hasTime)
+        if hasTime { DatePicker("Time seen", selection: $observedClock, displayedComponents: .hourAndMinute) }
+    }
+
+    @ViewBuilder private var errorMessage: some View {
+        if let error { Text(error).foregroundStyle(.red) }
     }
 
     private func save() {
@@ -190,7 +241,6 @@ private struct AddSightingView: View {
             dismiss()
         } catch {
             self.error = error.localizedDescription
-            showsDetails = true
         }
     }
 }
