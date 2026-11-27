@@ -481,7 +481,7 @@ private struct ServerSetupView: View {
         switch mode {
         case .code: return !pairingCode.isEmpty
         case .signIn: return !username.isEmpty && !password.isEmpty
-        case .create: return !notebookName.isEmpty && !username.isEmpty && password.count >= 15 && password == confirmation
+        case .create: return !notebookName.isEmpty && !username.isEmpty && password.count >= 8 && password == confirmation
         }
     }
 }
@@ -551,7 +551,7 @@ private struct LoginFields: View {
                 .textFieldStyle(.roundedBorder)
             if newPassword {
                 SecureField("Confirm password", text: $confirmation).textFieldStyle(.roundedBorder)
-                Text("Use at least 15 characters. A long passphrase works well.").font(.caption).foregroundStyle(.secondary)
+                Text("Use at least 8 characters. A long passphrase works well.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -588,7 +588,7 @@ private struct ExistingNotebookLoginView: View {
                             dismiss()
                         } catch { self.error = error.localizedDescription }
                     }
-                }.disabled(busy || username.isEmpty || password.count < 15 || password != confirmation)
+                }.disabled(busy || username.isEmpty || password.count < 8 || password != confirmation)
             }
         }
         .padding(24)

@@ -192,7 +192,7 @@ enum JournalError: LocalizedError {
         case .invalidServer: "Enter a server address that starts with https://."
         case .missingToken: "Pair this device with a code from the admin console."
         case .invalidLogin: "The notebook username or password is incorrect."
-        case .invalidNewLogin: "Use a 3–40 character username and a password of at least 15 characters."
+        case .invalidNewLogin: "Use a 3–40 character username and a password of at least 8 characters."
         case .loginInUse: "That username is unavailable or this notebook already has a sign-in."
         case .loginThrottled: "Too many attempts. Wait a minute and try again."
         case .loginNotAvailable: "This server may need an update before you can use notebook sign-in."
