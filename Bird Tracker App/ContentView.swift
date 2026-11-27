@@ -157,7 +157,8 @@ struct ContentView: View {
                             ForEach(filtered) { sighting in
                                 let bird = journal.state.historicalLabels[TaxonLabel(sighting)]
                                 NavigationLink {
-                                    SightingDetail(sighting: sighting, bird: bird)
+                                    SightingDetail(sighting: sighting, bird: bird,
+                                                   pending: journal.state.pending.contains(sighting.id))
                                 } label: {
                                     JournalRow(name: bird?.commonName ?? "Unresolved historical species",
                                                scientificName: bird?.scientificName,
@@ -397,43 +398,10 @@ private struct SpeciesLabel: View {
     }
 }
 
-private struct SightingDetail: View {
-    let sighting: Sighting
-    let bird: Species?
-
-    var body: some View {
-        Form {
-            Section("Identification") {
-                if let bird { SpeciesLabel(bird) }
-                LabeledContent("Catalog", value: sighting.catalogVersion)
-            }
-            Section("Record") {
-                LabeledContent("Entered", value: enteredAtLabel)
-            }
-            Section("Sighting") {
-                if let day = sighting.observedOn { LabeledContent("Date seen", value: day) }
-                if let time = sighting.observedTime { LabeledContent("Time seen", value: time) }
-                if let place = sighting.location { LabeledContent("Location", value: place) }
-                if let count = sighting.count { LabeledContent("Count", value: "\(count)") }
-                if let notes = sighting.notes { Text(notes) }
-                if sighting.observedOn == nil, sighting.observedTime == nil, sighting.location == nil,
-                   sighting.count == nil, sighting.notes == nil {
-                    Text("No optional details recorded.").foregroundStyle(.secondary)
-                }
-            }
-        }
-        .navigationTitle(bird?.commonName ?? "Sighting")
-    }
-
-    private var enteredAtLabel: String {
-        ISO8601DateFormatter().date(from: sighting.enteredAt)?
-            .formatted(date: .abbreviated, time: .shortened) ?? sighting.enteredAt
-    }
-}
-
 @MainActor
 private struct SyncView: View {
     let journal: JournalStore
+    @AppStorage("showSpeciesReferencePhotos") private var showReferencePhotos = true
     @State private var showingSetup = false
     @State private var showingInvite = false
     @State private var showingLogin = false
@@ -463,6 +431,11 @@ private struct SyncView: View {
                 Button(journal.server.isEmpty ? "Set Up Sync" : "Pair This Device Again") {
                     showingSetup = true
                 }.disabled(journal.isBusy)
+            }
+            Section("Reference Photos") {
+                Toggle("Show species reference photos", isOn: $showReferencePhotos)
+                Text("Photo lookups send the scientific name to Wikimedia Commons, not your sighting details.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Species Catalog") {
                 if let catalog = journal.catalog {

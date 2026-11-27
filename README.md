@@ -87,3 +87,13 @@ the UI, Keychain, sandbox entitlements, and simulator/device behavior. With the
 app running, verify it can save offline, survives relaunch, syncs a record on
 reconnect, shows the entry on a second client, and downloads a new catalog
 only on request without changing existing records.
+
+### Species reference photos
+
+Sighting detail can show a reference photo from Wikimedia Commons with its
+photographer, source, and license. The Apple client looks up the scientific
+name in the corresponding Commons category; it never sends notebook or device
+credentials, observation dates, locations, counts, or notes. The photo is an
+example of the species, not part of the sighting. It does not sync with the
+notebook. If there’s no eligible photo or the device is offline, the full
+sighting remains available. Disable lookups under **Sync → Reference Photos**.
