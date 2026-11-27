@@ -1,35 +1,95 @@
 import SwiftUI
 
+enum JournalTab: Hashable { case sightings, lifeList, sync }
+
+#if os(macOS)
+struct JournalActions {
+    let logBird: (() -> Void)?
+    let find: () -> Void
+    let showSightings: () -> Void
+    let showLifeList: () -> Void
+    let showSync: () -> Void
+    let syncNow: (() -> Void)?
+}
+
+private struct JournalActionsKey: FocusedValueKey {
+    typealias Value = JournalActions
+}
+
+extension FocusedValues {
+    var journalActions: JournalActions? {
+        get { self[JournalActionsKey.self] }
+        set { self[JournalActionsKey.self] = newValue }
+    }
+}
+#endif
+
 @MainActor
 struct ContentView: View {
     let journal: JournalStore
     @Environment(\.scenePhase) private var phase
     @State private var showingNew = false
+    @State private var tab: JournalTab = .sightings
+    @State private var sightingQuery = ""
+    @State private var speciesQuery = ""
+    @FocusState private var finding: JournalTab?
+
+    private var canLog: Bool { journal.catalog != nil && journal.loadError == nil }
+    private var canSync: Bool { !journal.server.isEmpty && !journal.isBusy && journal.loadError == nil }
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             NavigationStack {
-                sightings
-                    .navigationTitle("Sightings")
+                sightings.navigationTitle("Sightings")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("Log a Bird", systemImage: "plus") { showingNew = true }
-                                .disabled(journal.catalog == nil || journal.loadError != nil)
+                            Menu {
+                                Button("Log a Bird", systemImage: "plus") { showingNew = true }.disabled(!canLog)
+                                Button("Find Sightings", systemImage: "magnifyingglass") { finding = .sightings }
+                                Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") { syncNow() }.disabled(!canSync)
+                            } label: {
+                                Label("Journal actions", systemImage: "ellipsis.circle")
+                            }
                         }
                     }
+                    #endif
             }
             .tabItem { Label("Sightings", systemImage: "book") }
+            .tag(JournalTab.sightings)
 
             NavigationStack {
                 lifeList.navigationTitle("Life List")
+                    #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                    #endif
             }
             .tabItem { Label("Life List", systemImage: "list.bullet") }
+            .tag(JournalTab.lifeList)
 
             NavigationStack {
                 SyncView(journal: journal).navigationTitle("Sync & Species")
             }
             .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
+            .tag(JournalTab.sync)
         }
+        #if os(macOS)
+        .focusedSceneValue(\.journalActions, JournalActions(
+            logBird: canLog ? { showingNew = true } : nil,
+            find: {
+                if tab == .sync { tab = .sightings }
+                Task { @MainActor in
+                    await Task.yield()
+                    finding = tab
+                }
+            },
+            showSightings: { tab = .sightings },
+            showLifeList: { tab = .lifeList },
+            showSync: { tab = .sync },
+            syncNow: canSync ? { syncNow() } : nil
+        ))
+        #endif
         .sheet(isPresented: $showingNew) {
             if let catalog = journal.catalog {
                 AddSightingView(catalog: catalog) { draft, bird, version in
@@ -47,34 +107,66 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder private var sightings: some View {
-        if let error = journal.loadError {
-            ContentUnavailableView("Journal Unavailable", systemImage: "exclamationmark.triangle",
-                                   description: Text(error))
-        } else if journal.state.sightings.isEmpty {
-            ContentUnavailableView {
-                Label("No Sightings Yet", systemImage: "bird")
-            } description: {
-                Text("Choose a species to get started. Everything else is optional.")
-            } actions: {
-                Button("Log a Bird") { showingNew = true }
-                    .disabled(journal.catalog == nil)
-            }
-        } else {
-            List(journal.state.sightings) { sighting in
-                let bird = journal.state.historicalLabels[TaxonLabel(sighting)]
-                NavigationLink {
-                    SightingDetail(sighting: sighting, bird: bird)
+    private func syncNow() {
+        Task { await journal.sync() }
+    }
+
+    private var sightings: some View {
+        let records = journal.state.sightings
+        let query = sightingQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = records.filter { record in
+            guard !query.isEmpty else { return true }
+            let bird = journal.state.historicalLabels[TaxonLabel(record)]
+            return [bird?.commonName, bird?.scientificName, record.location, record.notes, record.observedOn]
+                .compactMap { $0 }.contains { $0.localizedStandardContains(query) }
+        }
+        return JournalPage {
+            JournalBanner(eyebrow: "FIELD JOURNAL", title: "Bird Tracker",
+                          subtitle: "A personal record of the birds you’ve seen.") {
+                Button {
+                    showingNew = true
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(bird?.commonName ?? "Unresolved historical species")
-                            .font(.headline)
-                        let context = [sighting.observedOn, sighting.observedTime, sighting.location]
-                            .compactMap { $0 }.joined(separator: " · ")
-                        if !context.isEmpty { Text(context).font(.subheadline).foregroundStyle(.secondary) }
-                        if journal.state.pending.contains(sighting.id) {
-                            Label("Saved on this device", systemImage: "arrow.up.circle")
-                                .font(.caption).foregroundStyle(.secondary)
+                    Label("Log a Bird", systemImage: "plus")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.23, blue: 0.16))
+                        .padding(.horizontal, 15).padding(.vertical, 9)
+                        .background(Color(red: 0.95, green: 0.97, blue: 0.86), in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain).disabled(!canLog).opacity(canLog ? 1 : 0.55)
+            }
+            if let error = journal.loadError {
+                JournalCard {
+                    ContentUnavailableView("Journal Unavailable", systemImage: "exclamationmark.triangle",
+                                           description: Text(error))
+                }
+            } else {
+                resultsHeader("Sightings", count: records.count)
+                searchField("Find by species, place, or notes", text: $sightingQuery, field: .sightings)
+                if filtered.isEmpty {
+                    JournalCard {
+                        ContentUnavailableView(
+                            records.isEmpty ? "No Sightings Yet" : "No Matching Sightings",
+                            systemImage: records.isEmpty ? "bird" : "magnifyingglass",
+                            description: Text(records.isEmpty ? "Pick a species to get started. Everything else is optional."
+                                              : "Try a different species, location, or date.")
+                        )
+                    }
+                } else {
+                    JournalCard {
+                        LazyVStack(spacing: 0) {
+                            ForEach(filtered) { sighting in
+                                let bird = journal.state.historicalLabels[TaxonLabel(sighting)]
+                                NavigationLink {
+                                    SightingDetail(sighting: sighting, bird: bird)
+                                } label: {
+                                    JournalRow(name: bird?.commonName ?? "Unresolved historical species",
+                                               scientificName: bird?.scientificName,
+                                               metadata: sightingSummary(sighting),
+                                               pending: journal.state.pending.contains(sighting.id),
+                                               opensDetail: true)
+                                }.buttonStyle(.plain)
+                                if sighting.id != filtered.last?.id { Divider().padding(.leading, 65) }
+                            }
                         }
                     }
                 }
@@ -84,25 +176,70 @@ struct ContentView: View {
 
     private var lifeList: some View {
         let entries = journal.state.lifeList
-        return Group {
-            if entries.isEmpty {
-                ContentUnavailableView("No Species Yet", systemImage: "list.bullet",
-                                       description: Text("Species appear here even if you don’t record a date or location."))
+        let query = speciesQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = entries.filter {
+            query.isEmpty || $0.bird.commonName.localizedStandardContains(query)
+                || $0.bird.scientificName.localizedStandardContains(query)
+        }
+        return JournalPage {
+            JournalBanner(eyebrow: "LIFE LIST", title: entries.count == 1 ? "1 species seen" : "\(entries.count) species seen",
+                          subtitle: "Every species you’ve recorded, including sightings without a date.") {
+                EmptyView()
+            }
+            resultsHeader("Species", count: filtered.count)
+            searchField("Find by common or scientific name", text: $speciesQuery, field: .lifeList)
+            if filtered.isEmpty {
+                JournalCard {
+                    ContentUnavailableView(entries.isEmpty ? "No Species Yet" : "No Matching Species",
+                                           systemImage: entries.isEmpty ? "bird" : "magnifyingglass",
+                                           description: Text(entries.isEmpty ? "Your first sighting will start your life list."
+                                                             : "Try a different common or scientific name."))
+                }
             } else {
-                List {
-                    Section("\(entries.count) species seen") {
-                        ForEach(entries) { entry in
-                            HStack {
-                                SpeciesLabel(entry.bird)
-                                Spacer()
-                                Text(entry.reports == 1 ? "1 sighting" : "\(entry.reports) sightings")
-                                    .foregroundStyle(.secondary)
-                            }
+                JournalCard {
+                    LazyVStack(spacing: 0) {
+                        ForEach(filtered) { entry in
+                            JournalRow(name: entry.bird.commonName, scientificName: entry.bird.scientificName,
+                                       metadata: entry.reports == 1 ? "1 sighting" : "\(entry.reports) sightings",
+                                       pending: false)
+                            if entry.id != filtered.last?.id { Divider().padding(.leading, 65) }
                         }
                     }
                 }
             }
         }
+    }
+
+    private func resultsHeader(_ title: String, count: Int) -> some View {
+        HStack {
+            Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Text("\(count)").font(.subheadline.monospacedDigit().weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(.primary.opacity(0.07), in: Capsule())
+                .accessibilityLabel("\(count) entries")
+        }
+    }
+
+    private func searchField(_ hint: String, text: Binding<String>, field: JournalTab) -> some View {
+        JournalCard {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField(hint, text: text)
+                    .textFieldStyle(.plain)
+                    .focused($finding, equals: field)
+                if !text.wrappedValue.isEmpty {
+                    Button("Clear search", systemImage: "xmark.circle.fill") { text.wrappedValue = "" }
+                        .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+            }.padding(12)
+        }
+    }
+
+    private func sightingSummary(_ record: Sighting) -> String {
+        let date = record.observedOn ?? "No date recorded"
+        let count = record.count.map { $0 == 1 ? "1 bird" : "\($0) birds" }
+        return [date, record.observedTime, record.location, count].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -342,6 +479,9 @@ private struct SyncView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .sheet(isPresented: $showingSetup) {
             ServerSetupView(journal: journal, address: journal.server)
         }

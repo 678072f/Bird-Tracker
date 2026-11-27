@@ -23,6 +23,14 @@ the offline journal. For a physical iPhone, use the existing explicit bundle ID
 `com.danielduhon.birdtracker`, select an Apple team, and let Xcode manage signing
 for your connected iPhone.
 
+## Journal and menus
+
+The Sightings and Life List screens can be searched without a connection.
+Use the **Log a Bird** button to add a sighting. On a Mac, **File → Log a Bird**
+(⌘N) and the **Notebook** menu give access to search (⌘F), Sightings (⌘1),
+Life List (⌘2), Sync settings (⌘3), and Sync Now (⇧⌘R) when connected.
+On iPhone, the Sightings toolbar menu includes quick log, search, and sync actions.
+
 ## Private sync
 
 Use **Sync → Set Up Sync** and enter the HTTPS server address. On your first
