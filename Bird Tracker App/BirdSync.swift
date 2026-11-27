@@ -1,0 +1,129 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+struct SyncAddress {
+    let url: URL
+
+    init(_ text: String) throws {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: cleaned),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.path == "" || parts.path == "/" else {
+            throw JournalError.invalidServer
+        }
+        let scheme = parts.scheme?.lowercased()
+        var allowed = scheme == "https"
+        #if DEBUG
+        allowed = allowed || (scheme == "http" && host == "127.0.0.1")
+        #endif
+        guard allowed else { throw JournalError.invalidServer }
+        parts.host = host
+        parts.scheme = scheme
+        parts.path = ""
+        if parts.scheme == "https", parts.port == 443 { parts.port = nil }
+        guard let url = parts.url else { throw JournalError.invalidServer }
+        self.url = url
+    }
+}
+
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+struct NotebookProfile: Codable, Sendable {
+    let notebookId: String
+    let displayName: String
+    let deviceId: String
+}
+
+struct PairingReply: Decodable, Sendable {
+    let notebookId: String
+    let displayName: String
+    let deviceId: String
+    let token: String
+}
+
+struct BirdAPI {
+    private struct VersionResponse: Decodable { let version: String }
+    private struct SightingsResponse: Decodable { let sightings: [Sighting] }
+
+    let address: SyncAddress
+    let token: String?
+    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(),
+                                            delegateQueue: nil)
+
+    func pair(code: String) async throws -> PairingReply {
+        let reply: PairingReply = try await exchange(path: ["v1", "pair"], method: "POST",
+            body: JSONEncoder().encode(["code": code]))
+        guard UUID(uuidString: reply.notebookId) != nil, UUID(uuidString: reply.deviceId) != nil,
+              !reply.displayName.isEmpty, reply.token.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+            throw JournalError.invalidResponse
+        }
+        return reply
+    }
+
+    func profile() async throws -> NotebookProfile {
+        try await get(path: ["v1", "profile"])
+    }
+
+    func latestVersion() async throws -> String {
+        let response: VersionResponse = try await get(path: ["v1", "catalog", "latest"])
+        guard !response.version.isEmpty else { throw JournalError.invalidResponse }
+        return response.version
+    }
+
+    func catalog(version: String) async throws -> Catalog {
+        let catalog: Catalog = try await exchange(
+            path: ["v1", "catalog"], method: "GET", body: nil,
+            query: [URLQueryItem(name: "version", value: version)]
+        )
+        guard catalog.version == version, !catalog.species.isEmpty,
+              Set(catalog.species.map(\.id)).count == catalog.species.count else {
+            throw JournalError.invalidResponse
+        }
+        return catalog
+    }
+
+    func sightings() async throws -> [Sighting] {
+        let response: SightingsResponse = try await get(path: ["v1", "sightings"])
+        return response.sightings
+    }
+
+    func upload(_ sighting: Sighting) async throws {
+        let result: Sighting = try await exchange(path: ["v1", "sightings", sighting.id], method: "PUT",
+                                                 body: JSONEncoder().encode(sighting))
+        guard result.matchesUpload(sighting) else { throw JournalError.invalidResponse }
+    }
+
+    private func get<T: Decodable>(path: [String]) async throws -> T {
+        try await exchange(path: path, method: "GET", body: nil)
+    }
+
+    private func exchange<T: Decodable>(path: [String], method: String, body: Data?,
+                                        query: [URLQueryItem] = []) async throws -> T {
+        let pathURL = path.reduce(address.url) { $0.appendingPathComponent($1) }
+        guard var parts = URLComponents(url: pathURL, resolvingAgainstBaseURL: false) else {
+            throw JournalError.invalidResponse
+        }
+        if !query.isEmpty { parts.queryItems = query }
+        guard let url = parts.url else { throw JournalError.invalidResponse }
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = method
+        request.httpBody = body
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await Self.session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw JournalError.invalidResponse }
+        guard (200...299).contains(http.statusCode) else { throw JournalError.server(http.statusCode) }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
