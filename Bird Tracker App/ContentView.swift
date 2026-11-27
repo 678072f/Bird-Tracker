@@ -363,6 +363,9 @@ private struct ServerSetupView: View {
     @State private var confirmation = ""
     @State private var pairing = false
     @State private var error: String?
+    #if os(iOS)
+    @State private var showingScanner = false
+    #endif
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -411,6 +414,18 @@ private struct ServerSetupView: View {
             }
         }
         .interactiveDismissDisabled(pairing)
+        .sheet(isPresented: $showingScanner) {
+            NavigationStack {
+                PairingQRScanner(onCode: acceptQR, onFailure: cameraUnavailable)
+                    .navigationTitle("Scan Pairing QR Code")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showingScanner = false }
+                        }
+                    }
+            }
+        }
         #endif
     }
 
@@ -426,6 +441,16 @@ private struct ServerSetupView: View {
         if mode == .code {
             SecureField("One-time pairing code", text: $pairingCode)
                 .textFieldStyle(.roundedBorder)
+            #if os(iOS)
+            if PairingQRScanner.isSupported {
+                Button("Scan QR Code", systemImage: "qrcode.viewfinder") {
+                    Task {
+                        if await PairingQRScanner.grantAccess() { showingScanner = true }
+                        else { cameraUnavailable() }
+                    }
+                }.disabled(pairing)
+            }
+            #endif
         } else {
             if mode == .create { TextField("Your name", text: $notebookName).textFieldStyle(.roundedBorder) }
             LoginFields(username: $username, password: $password, confirmation: $confirmation,
@@ -477,6 +502,25 @@ private struct ServerSetupView: View {
         }.disabled(pairing || address.isEmpty || !canSubmit)
     }
 
+    #if os(iOS)
+    private func acceptQR(_ text: String) {
+        showingScanner = false
+        do {
+            let invitation = try PairingQR.scan(text)
+            address = invitation.server
+            pairingCode = invitation.code
+            error = nil
+        } catch {
+            self.error = "That QR code isn’t a valid Bird Tracker invitation. Scan a new code or enter it manually."
+        }
+    }
+
+    private func cameraUnavailable() {
+        showingScanner = false
+        error = "The camera isn’t available. Allow camera access in Settings or enter the pairing code manually."
+    }
+    #endif
+
     private var canSubmit: Bool {
         switch mode {
         case .code: return !pairingCode.isEmpty
@@ -497,10 +541,16 @@ private struct DeviceInviteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect Another Device").font(.title2.bold())
-            Text("On the other device, choose Connect to existing. Enter this server address and a one-time code.")
+            Text("On your iPhone, open Sync → Set Up Sync → Use Code. Scan the QR code or enter the server address and code manually.")
                 .fixedSize(horizontal: false, vertical: true)
             Text(journal.server).textSelection(.enabled)
             if let invitation {
+                #if os(macOS)
+                if let qr = try? PairingQR(server: journal.server, code: invitation.code) {
+                    PairingQRImage(invitation: qr)
+                        .frame(maxWidth: .infinity)
+                }
+                #endif
                 Text(invitation.code).font(.system(.headline, design: .monospaced)).textSelection(.enabled)
                 Text("This code is valid once and expires in \(invitation.expiresInSeconds / 60) minutes.")
                     .foregroundStyle(.secondary)

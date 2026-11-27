@@ -41,6 +41,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE[config=Debug]": "Config/DebugInfo.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Bird Tracker",
+        "INFOPLIST_KEY_NSCameraUsageDescription": "Scan a one-time Bird Tracker pairing code from your Mac.",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "Connect to your private Bird Tracker server on your local network.",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.lifestyle",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",

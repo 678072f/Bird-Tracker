@@ -32,7 +32,12 @@ device choose **Sign In** with the same username and password. To keep an
 existing notebook, choose **Set Up Notebook Login** on an already-paired
 device. You can still use an optional one-time code from **Connect Another
 Device**. The app stores the returned device token in Keychain, not the
-password. With a connection
+password. On a Mac, **Connect Another Device → Generate Code** shows a QR code
+when the server uses HTTPS. On a supported physical iPhone, use **Set Up
+Sync → Use Code → Scan QR Code**, review the filled server address, and tap
+**Connect**. The QR code carries only the server address and the short-lived
+pairing code. Use manual entry in the simulator or without camera access.
+With a connection
 configured, the app syncs on entry to the foreground, after saving, and about
 every two minutes while active. **Sync Now** also retries immediately. No sync
 is promised while iOS suspends the app.

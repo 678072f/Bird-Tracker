@@ -164,3 +164,35 @@ struct BirdAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 }
+
+struct PairingQR: Codable {
+    private let version: Int
+    let server: String
+    let code: String
+
+    init(server: String, code: String) throws {
+        self.version = 1
+        self.server = try SyncAddress(server).url.absoluteString
+        self.code = code
+        try validate()
+    }
+
+    func encoded() throws -> Data {
+        try JSONEncoder().encode(self)
+    }
+
+    static func scan(_ text: String) throws -> PairingQR {
+        guard text.utf8.count <= 1024 else { throw JournalError.invalidCode }
+        let value = try JSONDecoder().decode(Self.self, from: Data(text.utf8))
+        try value.validate()
+        return value
+    }
+
+    private func validate() throws {
+        let address = try SyncAddress(server).url
+        guard version == 1, address.scheme == "https", address.absoluteString == server,
+              code.utf8.count == 24, code.utf8.allSatisfy({
+                  (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+              }) else { throw JournalError.invalidCode }
+    }
+}

@@ -94,6 +94,22 @@ enum Smoke {
                 throw Failure(message: "Accepted invalid sync origin")
             } catch JournalError.invalidServer {}
         }
+        let inviteCode = String(repeating: "A", count: 24)
+        let qr = try PairingQR(server: "https://example.com", code: inviteCode)
+        let decoded = try PairingQR.scan(String(decoding: try qr.encoded(), as: UTF8.self))
+        try check(decoded.server == "https://example.com" && decoded.code == inviteCode,
+                  "QR payload did not preserve the address and code")
+        for bad in [
+            #"{"version":2,"server":"https://example.com","code":"AAAAAAAAAAAAAAAAAAAAAAAA"}"#,
+            #"{"version":1,"server":"http://127.0.0.1","code":"AAAAAAAAAAAAAAAAAAAAAAAA"}"#,
+            #"{"version":1,"server":"https://example.com/admin","code":"AAAAAAAAAAAAAAAAAAAAAAAA"}"#,
+            #"{"version":1,"server":"https://example.com","code":"invalid"}"#,
+        ] {
+            do {
+                _ = try PairingQR.scan(bad)
+                throw Failure(message: "Accepted an invalid QR payload")
+            } catch JournalError.invalidCode {} catch JournalError.invalidServer {}
+        }
         print("PASS: offline taxonomy, optional metadata, UTC record timestamp, persistence, life list, immutable history, and sync address validation")
     }
 
