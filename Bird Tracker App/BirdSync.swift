@@ -136,6 +136,37 @@ struct BirdAPI {
         return response.sightings
     }
 
+    func places() async throws -> [SavedPlace] {
+        struct Reply: Decodable { let locations: [SavedPlace] }
+        let reply: Reply = try await get(path: ["v1", "locations"])
+        guard Set(reply.locations.map(\.id)).count == reply.locations.count else {
+            throw JournalError.invalidResponse
+        }
+        return reply.locations
+    }
+
+    func savePlace(id: String, name: String, parentId: String?, revision: Int?) async throws -> SavedPlace {
+        struct Changes: Encodable {
+            let name: String
+            let parentId: String?
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(name, forKey: .name)
+                if let parentId { try container.encode(parentId, forKey: .parentId) }
+                else { try container.encodeNil(forKey: .parentId) }
+            }
+
+            private enum CodingKeys: String, CodingKey { case name, parentId }
+        }
+        let result: SavedPlace = try await exchange(path: ["v1", "locations", id],
+            method: revision == nil ? "PUT" : "PATCH",
+            body: JSONEncoder().encode(Changes(name: name, parentId: parentId)), revision: revision)
+        guard result.id == id, result.name == name, result.parentId == parentId,
+              result.revision >= (revision ?? 1) else { throw JournalError.invalidResponse }
+        return result
+    }
+
     func upload(_ sighting: Sighting) async throws {
         let result: Sighting = try await exchange(path: ["v1", "sightings", sighting.id], method: "PUT",
                                                  body: JSONEncoder().encode(sighting))
@@ -175,7 +206,7 @@ struct BirdAPI {
     }
 
     private func exchange<T: Decodable>(path: [String], method: String, body: Data?,
-                                        query: [URLQueryItem] = []) async throws -> T {
+                                        query: [URLQueryItem] = [], revision: Int? = nil) async throws -> T {
         let pathURL = path.reduce(address.url) { $0.appendingPathComponent($1) }
         guard var parts = URLComponents(url: pathURL, resolvingAgainstBaseURL: false) else {
             throw JournalError.invalidResponse
@@ -185,6 +216,7 @@ struct BirdAPI {
         var request = URLRequest(url: url, timeoutInterval: 30)
         request.httpMethod = method
         request.httpBody = body
+        if let revision { request.setValue("\"\(revision)\"", forHTTPHeaderField: "If-Match") }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }

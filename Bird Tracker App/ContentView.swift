@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum JournalTab: Hashable { case sightings, lifeList, sync }
+enum JournalTab: Hashable { case sightings, lifeList, places, sync }
 
 #if os(macOS)
 struct JournalActions {
@@ -9,6 +9,7 @@ struct JournalActions {
     let find: () -> Void
     let showSightings: () -> Void
     let showLifeList: () -> Void
+    let showPlaces: () -> Void
     let showSync: () -> Void
     let syncNow: (() -> Void)?
 }
@@ -36,6 +37,7 @@ struct ContentView: View {
     @State private var tab: JournalTab = .sightings
     @State private var sightingQuery = ""
     @State private var speciesQuery = ""
+    @State private var placeScope: SavedPlace?
     @FocusState private var finding: JournalTab?
 
     private var canLog: Bool { journal.catalog != nil && journal.loadError == nil }
@@ -73,6 +75,17 @@ struct ContentView: View {
             .tag(JournalTab.lifeList)
 
             NavigationStack {
+                PlacesView(journal: journal) { place in
+                    placeScope = place
+                    sightingQuery = ""
+                    tab = .sightings
+                }
+                .navigationTitle("Places")
+            }
+            .tabItem { Label("Places", systemImage: "mappin.and.ellipse") }
+            .tag(JournalTab.places)
+
+            NavigationStack {
                 SyncView(journal: journal).navigationTitle("Sync & Species")
             }
             .tabItem { Label("Sync", systemImage: "arrow.triangle.2.circlepath") }
@@ -83,7 +96,7 @@ struct ContentView: View {
             logBird: canLog ? { showingNew = true } : nil,
             importSightings: { showingImport = true },
             find: {
-                if tab == .sync { tab = .sightings }
+                if tab == .sync || tab == .places { tab = .sightings }
                 Task { @MainActor in
                     await Task.yield()
                     finding = tab
@@ -91,6 +104,7 @@ struct ContentView: View {
             },
             showSightings: { tab = .sightings },
             showLifeList: { tab = .lifeList },
+            showPlaces: { tab = .places },
             showSync: { tab = .sync },
             syncNow: canSync ? { syncNow() } : nil
         ))
@@ -98,7 +112,7 @@ struct ContentView: View {
         #endif
         .sheet(isPresented: $showingNew) {
             if let catalog = journal.catalog {
-                AddSightingView(catalog: catalog) { draft, bird, version in
+                AddSightingView(catalog: catalog, places: journal.places) { draft, bird, version in
                     try journal.save(draft, species: bird, version: version)
                     Task { await journal.sync() }
                 }
@@ -118,7 +132,12 @@ struct ContentView: View {
     }
 
     private var sightings: some View {
-        let records = journal.state.sightings
+        let directory = PlaceDirectory(journal.places)
+        let scopedIDs = placeScope.map { directory.includingDescendants($0.id) }
+        let records = journal.state.sightings.filter { sighting in
+            guard let scopedIDs else { return true }
+            return sighting.locationId.map { scopedIDs.contains($0) } ?? false
+        }
         let query = sightingQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = records.filter { record in
             guard !query.isEmpty else { return true }
@@ -149,13 +168,24 @@ struct ContentView: View {
                 }
             } else {
                 resultsHeader("Sightings", count: records.count)
+                if let placeScope {
+                    HStack {
+                        Label(directory[placeScope.id].map { directory.path(for: $0) } ?? placeScope.name,
+                              systemImage: "mappin.and.ellipse")
+                        Spacer()
+                        Button("Show All Places") { self.placeScope = nil }
+                    }
+                    Text("Includes sightings at this place and its sub-places.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 searchField("Find by species, place, or notes", text: $sightingQuery, field: .sightings)
                 if filtered.isEmpty {
                     JournalCard {
                         ContentUnavailableView(
                             records.isEmpty ? "No Sightings Yet" : "No Matching Sightings",
                             systemImage: records.isEmpty ? "bird" : "magnifyingglass",
-                            description: Text(records.isEmpty ? "Pick a species to get started. Everything else is optional."
+                            description: Text(records.isEmpty ? (placeScope == nil ? "Pick a species to get started. Everything else is optional."
+                                              : "No sightings are linked to this place or its sub-places.")
                                               : "Try a different species, location, or date.")
                         )
                     }
@@ -256,11 +286,13 @@ struct ContentView: View {
 @MainActor
 private struct AddSightingView: View {
     let catalog: Catalog
+    let places: [SavedPlace]
     let onSave: (SightingDraft, Species, String) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var selected: Species?
     @State private var draft = SightingDraft()
+    @State private var selectedPlacePath: String?
     @State private var observedDate = Date()
     @State private var observedClock = Date()
     @State private var hasDate = false
@@ -285,11 +317,7 @@ private struct AddSightingView: View {
                         Text("Optional details").font(.headline)
                         Text("Leave any of these blank.").foregroundStyle(.secondary)
                         observationInputs
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Location").font(.subheadline).accessibilityHidden(true)
-                            TextField("Location", text: $draft.location, prompt: Text("e.g. Backyard"))
-                                .labelsHidden().textFieldStyle(.roundedBorder)
-                        }
+                        locationInput
                         VStack(alignment: .leading, spacing: 5) {
                             Text("Count").font(.subheadline).accessibilityHidden(true)
                             TextField("Count", text: $draft.count, prompt: Text("Number of birds seen"))
@@ -322,7 +350,7 @@ private struct AddSightingView: View {
                 Section("Species (required)") { speciesInput }
                 Section {
                     observationInputs
-                    TextField("Location", text: $draft.location, prompt: Text("e.g. Backyard"))
+                    locationInput
                     TextField("Count", text: $draft.count, prompt: Text("Number of birds seen"))
                         .keyboardType(.numberPad)
                     TextField("Notes", text: $draft.notes, axis: .vertical).lineLimit(2...4)
@@ -342,6 +370,49 @@ private struct AddSightingView: View {
             }
         }
         #endif
+    }
+
+    private var locationInput: some View {
+        let directory = PlaceDirectory(places)
+        let hasQuery = !draft.location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let matches = hasQuery ? directory.search(draft.location) : []
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Location").font(.subheadline).accessibilityHidden(true)
+            if let selectedPlacePath {
+                Label(selectedPlacePath, systemImage: "mappin.circle.fill")
+                Button("Change Location") {
+                    draft.locationId = nil
+                    self.selectedPlacePath = nil
+                }.buttonStyle(.borderless)
+            } else {
+                TextField("Location", text: $draft.location, prompt: Text("Search saved places or enter your own"))
+                    .labelsHidden().textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("sightingLocation")
+                if !matches.isEmpty {
+                    Text("Saved places").font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(matches.prefix(6))) { place in
+                        Button {
+                            draft.locationId = place.id
+                            let path = directory.path(for: place)
+                            draft.location = path.unicodeScalars.count <= 500 ? path : place.name
+                            selectedPlacePath = path
+                        } label: {
+                            Label(directory.path(for: place), systemImage: "mappin")
+                        }.buttonStyle(.plain)
+                    }
+                    if matches.count > 6 {
+                        Text("Type more to narrow the list.").font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if hasQuery {
+                    Text("Your text will be saved with this sighting only.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if hasQuery && !matches.isEmpty {
+                    Text("Choose a match to link it, or leave your text as-is.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var speciesInput: some View {
@@ -768,5 +839,164 @@ private struct ExistingNotebookLoginView: View {
         .frame(width: 460)
         #endif
         .interactiveDismissDisabled(busy)
+    }
+}
+
+
+@MainActor
+private struct PlacesView: View {
+    let journal: JournalStore
+    let showSightings: (SavedPlace) -> Void
+    @State private var query = ""
+    @State private var editor: PlaceEdit?
+
+    var body: some View {
+        let directory = PlaceDirectory(journal.places)
+        let matches = directory.search(query)
+        let connected = !journal.server.isEmpty && journal.loadError == nil
+        return JournalPage {
+            JournalBanner(eyebrow: "FIELD JOURNAL", title: "Saved Places",
+                          subtitle: "Find a site or region, see its sightings, and organize places in your notebook.") {
+                Button("New Place", systemImage: "plus") { editor = PlaceEdit() }
+                    .disabled(!connected || journal.isBusy)
+            }
+            TextField("Find by name or parent place", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("savedPlaceSearch")
+            if matches.isEmpty {
+                JournalCard {
+                    ContentUnavailableView(
+                        journal.places.isEmpty ? "No Saved Places Yet" : "No Matching Places",
+                        systemImage: "mappin.slash",
+                        description: Text(journal.places.isEmpty
+                            ? (connected ? "Add a place or sync to download saved places." : "Connect a notebook to use saved places.")
+                            : "Try another place name or parent."))
+                }
+            } else {
+                JournalCard {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(matches) { place in
+                            HStack {
+                                Button {
+                                    showSightings(place)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Label(place.name, systemImage: "mappin.and.ellipse").font(.headline)
+                                        if place.parentId != nil {
+                                            Text(directory.path(for: place)).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                Menu {
+                                    Button("View Sightings") { showSightings(place) }
+                                    Button("Add Sub-place…") { editor = PlaceEdit(parentId: place.id) }
+                                        .disabled(!connected || journal.isBusy)
+                                    Button("Edit Place…") { editor = PlaceEdit(place: place) }
+                                        .disabled(!connected || journal.isBusy)
+                                } label: { Image(systemName: "ellipsis.circle") }
+                                .accessibilityLabel("Actions for \(place.name)")
+                            }.padding(.horizontal, 14).padding(.vertical, 10)
+                            if place.id != matches.last?.id { Divider() }
+                        }
+                    }
+                }
+            }
+        }
+        .sheet(item: $editor) { item in PlaceEditView(journal: journal, edit: item) }
+    }
+}
+
+private struct PlaceEdit: Identifiable {
+    var id = UUID().uuidString.lowercased()
+    var name = ""
+    var parentId: String?
+    var revision: Int?
+
+    init(parentId: String? = nil) { self.parentId = parentId }
+
+    init(place: SavedPlace) {
+        id = place.id
+        name = place.name
+        parentId = place.parentId
+        revision = place.revision
+    }
+}
+
+@MainActor
+private struct PlaceEditView: View {
+    let journal: JournalStore
+    @State private var edit: PlaceEdit
+    @Environment(\.dismiss) private var dismiss
+    @State private var parentQuery = ""
+    @State private var error: String?
+    @State private var saving = false
+
+    init(journal: JournalStore, edit: PlaceEdit) {
+        self.journal = journal
+        _edit = State(initialValue: edit)
+    }
+
+    var body: some View {
+        let directory = PlaceDirectory(journal.places)
+        let matches = directory.search(parentQuery, excluding: directory.includingDescendants(edit.id))
+        let name = edit.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        NavigationStack {
+            Form {
+                Section("Place") {
+                    TextField("Name", text: $edit.name)
+                    if let parent = edit.parentId, let place = directory[parent] {
+                        Label(directory.path(for: place), systemImage: "mappin")
+                        Button("Remove Parent") { edit.parentId = nil }
+                    } else {
+                        Text("No parent place").foregroundStyle(.secondary)
+                    }
+                    TextField("Find an optional parent place", text: $parentQuery)
+                    if !parentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ForEach(Array(matches.prefix(8))) { place in
+                            Button(directory.path(for: place)) {
+                                edit.parentId = place.id
+                                parentQuery = ""
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(edit.revision == nil ? "New Place" : "Edit Place")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save(name) }
+                        .disabled(!(1...160).contains(name.unicodeScalars.count) || journal.isBusy || saving)
+                }
+            }
+            .disabled(saving)
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 360)
+        #endif
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func save(_ name: String) {
+        let item = edit
+        saving = true
+        error = nil
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await journal.savePlace(id: item.id, name: name, parentId: item.parentId, revision: item.revision)
+                dismiss()
+            } catch JournalError.server(412) {
+                error = "This place changed on another device. Close this editor, sync, and reopen it."
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }

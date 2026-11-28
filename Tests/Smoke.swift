@@ -29,6 +29,23 @@ enum Smoke {
             .makeSighting(species: cardinal, catalogVersion: catalog.version, now: entered)
         try check(second.location == "Backyard" && second.count == 2 && second.notes == "Singing",
                   "Optional fields didn't persist")
+        let region = SavedPlace(id: "region", name: "Test Region", parentId: nil, revision: 1)
+        let park = SavedPlace(id: "park", name: "Test Park", parentId: region.id, revision: 1)
+        let trail = SavedPlace(id: "trail", name: "Test Trail", parentId: park.id, revision: 2)
+        let other = SavedPlace(id: "other", name: "Test Park", parentId: nil, revision: 1)
+        let places = [region, park, trail, other]
+        let placeDirectory = PlaceDirectory(places)
+        try check(placeDirectory.path(for: trail) == "Test Region › Test Park › Test Trail", "Wrong place path")
+        try check(placeDirectory.includingDescendants(region.id) == Set(["region", "park", "trail"]),
+                  "Place scope must include descendants but not unrelated places")
+        try check(Set(placeDirectory.search("Test Region").map(\.id)) == Set(["region", "park", "trail"]),
+                  "Search must distinguish like-named places by parent")
+        try check(placeDirectory.search("Test Park", excluding: placeDirectory.includingDescendants(park.id)) == [other],
+                  "Moving a place must exclude itself and all descendants")
+        let linked = try SightingDraft(location: placeDirectory.path(for: trail), locationId: trail.id)
+            .makeSighting(species: cardinal, catalogVersion: catalog.version, now: entered)
+        try check(linked.locationId == trail.id && linked.location?.hasSuffix("Test Trail") == true
+                  && second.locationId == nil, "Linked and free-text locations must remain distinct")
         let timeOnly = try SightingDraft(observedTime: entered)
             .makeSighting(species: cardinal, catalogVersion: catalog.version, now: entered)
         try check(timeOnly.observedTime != nil && timeOnly.observedOn == nil, "Time implied a date")
@@ -42,11 +59,14 @@ enum Smoke {
         defer { try? FileManager.default.removeItem(at: directory) }
         let stateFile = directory.appendingPathComponent("journal.json")
         var state = try JournalState.load(from: stateFile)
+        try check(state.savedPlaces == nil, "Older or new journals should open before their first place sync")
+        state.savedPlaces = places
         state.append(first, species: cardinal)
         state.append(second, species: cardinal)
         try state.merge([first]) // A queued row is not duplicated by the server snapshot.
         try state.save(to: stateFile)
         state = try JournalState.load(from: stateFile)
+        try check(state.savedPlaces == places, "Saved places did not survive offline storage")
         try check(state.sightings.count == 2 && state.pending.count == 2, "Lost cached records or queued IDs")
         try check(state.lifeList.count == 1 && state.lifeList.first?.reports == 2, "Undated life-list counting failed")
         let changed = Species(id: cardinal.id, commonName: "New Name", scientificName: cardinal.scientificName)

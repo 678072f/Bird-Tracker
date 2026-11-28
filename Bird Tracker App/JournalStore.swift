@@ -12,6 +12,7 @@ final class JournalStore {
     private(set) var lastSync: Date?
     private(set) var connectionMessage: String?
     var server: String { state.syncedNotebookId != nil ? state.syncedServer ?? "" : "" }
+    var places: [SavedPlace] { state.savedPlaces ?? [] }
     var notebookName: String? { state.notebookName }
     var notebookUsername: String? { state.notebookUsername }
 
@@ -145,6 +146,10 @@ final class JournalStore {
             let profile = try await api.profile()
             guard profile.notebookId == state.syncedNotebookId else { throw JournalError.differentNotebook }
             let remote = try await api.sightings()
+            let places: [SavedPlace]?
+            do { places = try await api.places() }
+            catch JournalError.server(404) { places = nil } // Older compatible server.
+
             var knownLabels = state.historicalLabels
             let missing = Dictionary(grouping: remote.filter { $0.speciesId != nil && knownLabels[TaxonLabel($0)] == nil },
                                      by: \.catalogVersion)
@@ -166,12 +171,13 @@ final class JournalStore {
             next.syncedServer = endpoint
             next.notebookName = profile.displayName
             next.notebookUsername = profile.username
+            if let places { next.savedPlaces = places }
             next.historicalLabels.merge(knownLabels) { local, _ in local }
             try next.merge(remote)
             // Pin this server before sending any records, including if the reply is lost.
             if next.syncedServer != state.syncedServer || next.sightings != state.sightings
                 || next.historicalLabels != state.historicalLabels || next.notebookName != state.notebookName
-                || next.notebookUsername != state.notebookUsername {
+                || next.notebookUsername != state.notebookUsername || next.savedPlaces != state.savedPlaces {
                 try persist(next)
             }
 
@@ -217,6 +223,24 @@ final class JournalStore {
         return try await operation(api)
     }
     #endif
+
+    func savePlace(id: String, name: String, parentId: String?, revision: Int?) async throws {
+        guard !isBusy else { throw JournalError.syncInProgress }
+        guard loadError == nil, let notebook = state.syncedNotebookId else { throw JournalError.missingToken }
+        let address = try SyncAddress(server)
+        guard let token = try SyncKeychain.token(account: keychainAccount(address.url.absoluteString, notebook)),
+              !token.isEmpty else { throw JournalError.missingToken }
+        isBusy = true
+        defer { isBusy = false }
+
+        let api = BirdAPI(address: address, token: token)
+        let profile = try await api.profile()
+        guard profile.notebookId == notebook else { throw JournalError.differentNotebook }
+        let saved = try await api.savePlace(id: id, name: name, parentId: parentId, revision: revision)
+        var next = state
+        next.savedPlaces = places.filter { $0.id != saved.id } + [saved]
+        try persist(next)
+    }
 
     func downloadCatalog() async {
         guard let target = availableUpdate else { return }

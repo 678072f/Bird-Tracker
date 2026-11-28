@@ -73,10 +73,63 @@ struct Sighting: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+struct SavedPlace: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let parentId: String?
+    let revision: Int
+}
+
+struct PlaceDirectory {
+    let places: [SavedPlace]
+    private let byID: [String: SavedPlace]
+    private let children: [String: [String]]
+
+    init(_ places: [SavedPlace]) {
+        self.places = places
+        byID = Dictionary(places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        children = Dictionary(grouping: places.filter { $0.parentId != nil }, by: { $0.parentId ?? "" })
+            .mapValues { $0.map(\.id) }
+    }
+
+    subscript(id: String) -> SavedPlace? { byID[id] }
+
+    func path(for place: SavedPlace) -> String {
+        var parts = [place.name]
+        var visited: Set<String> = [place.id]
+        var parentID = place.parentId
+        while let id = parentID, visited.insert(id).inserted, let parent = byID[id] {
+            parts.append(parent.name)
+            parentID = parent.parentId
+        }
+        return parts.reversed().joined(separator: " › ")
+    }
+
+    func includingDescendants(_ id: String) -> Set<String> {
+        var result = Set<String>()
+        var pending = [id]
+        while let next = pending.popLast() {
+            if result.insert(next).inserted { pending.append(contentsOf: children[next] ?? []) }
+        }
+        return result
+    }
+
+    func search(_ query: String, excluding: Set<String> = []) -> [SavedPlace] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return places.map { ($0, path(for: $0)) }.filter { place, path in
+            !excluding.contains(place.id) && (query.isEmpty || path.localizedStandardContains(query))
+        }.sorted { a, b in
+            let order = a.1.localizedStandardCompare(b.1)
+            return order == .orderedSame ? a.0.id < b.0.id : order == .orderedAscending
+        }.map { $0.0 }
+    }
+}
+
 struct SightingDraft {
     var observedOn: Date?
     var observedTime: Date?
     var location = ""
+    var locationId: String?
     var count = ""
     var notes = ""
 
@@ -107,7 +160,7 @@ struct SightingDraft {
             id: UUID().uuidString.lowercased(), speciesId: species.id,
             catalogVersion: catalogVersion, observedTime: time, enteredAt: enteredAt, observedOn: day,
             location: place.isEmpty ? nil : place, count: quantity,
-            notes: note.isEmpty ? nil : note
+            notes: note.isEmpty ? nil : note, locationId: locationId
         )
     }
 }
@@ -121,6 +174,7 @@ struct JournalState: Codable {
     var syncedNotebookId: String?
     var notebookName: String?
     var notebookUsername: String?
+    var savedPlaces: [SavedPlace]?
 
     mutating func append(_ sighting: Sighting, species: Species) {
         historicalLabels[TaxonLabel(sighting)] = species

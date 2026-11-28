@@ -42,6 +42,9 @@ private struct NotebookCommands: Commands {
             Button("Sync & Species") { journal?.showSync() }
                 .keyboardShortcut("3")
                 .disabled(journal == nil)
+            Button("Places") { journal?.showPlaces() }
+                .keyboardShortcut("4")
+                .disabled(journal == nil)
             Divider()
             Button("Sync Now") { journal?.syncNow?() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
