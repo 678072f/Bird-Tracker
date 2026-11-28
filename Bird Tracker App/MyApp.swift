@@ -25,6 +25,8 @@ private struct NotebookCommands: Commands {
             Button("Log a Bird…") { journal?.logBird?() }
                 .keyboardShortcut("n")
                 .disabled(journal?.logBird == nil)
+            Button("Import AviSys Sightings…") { journal?.importSightings?() }
+                .disabled(journal?.importSightings == nil)
         }
         CommandMenu("Notebook") {
             Button("Find…") { journal?.find() }

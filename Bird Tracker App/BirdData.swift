@@ -52,7 +52,7 @@ struct SightingProvenance: Codable, Equatable, Sendable {
 
 struct Sighting: Codable, Identifiable, Equatable, Sendable {
     let id: String
-    let speciesId: String
+    let speciesId: String?
     let catalogVersion: String
     let observedTime: String?
     let enteredAt: String
@@ -179,7 +179,7 @@ struct TaxonLabel: Codable, Hashable {
 
     init(_ sighting: Sighting) {
         version = sighting.catalogVersion
-        id = sighting.speciesId
+        id = sighting.speciesId ?? ""
     }
 }
 
@@ -191,11 +191,11 @@ struct LifeListEntry: Identifiable {
 
 extension JournalState {
     var lifeList: [LifeListEntry] {
-        let groups = Dictionary(grouping: sightings, by: \.speciesId)
+        let groups = Dictionary(grouping: sightings.filter { $0.speciesId != nil }, by: \.speciesId)
         return groups.values.compactMap { sightings in
-            guard let first = sightings.first else { return nil }
+            guard let first = sightings.first, let speciesId = first.speciesId else { return nil }
             let bird = catalog?.species.first(where: { $0.id == first.speciesId }) ?? historicalLabels[TaxonLabel(first)] ?? Species(
-                id: first.speciesId, commonName: "Unresolved historical species", scientificName: ""
+                id: speciesId, commonName: "Unresolved historical species", scientificName: ""
             )
             return LifeListEntry(bird: bird, reports: sightings.count)
         }.sorted { $0.bird.commonName.localizedStandardCompare($1.bird.commonName) == .orderedAscending }

@@ -97,3 +97,13 @@ credentials, observation dates, locations, counts, or notes. The photo is an
 example of the species, not part of the sighting. It does not sync with the
 notebook. If there’s no eligible photo or the device is offline, the full
 sighting remains available. Disable lookups under **Sync → Reference Photos**.
+
+
+### AviSys imports on Mac
+
+Use **File → Import AviSys Sightings…** and select a copy of the dataset folder
+containing SIGHTING.DAT, MASTER.AVI, and PLACES.AVI. Use a test notebook at
+first. The preview sends the three files to your connected Bird Tracker
+server, but saves nothing before confirmation. Historical-only sightings are
+kept in Sightings and excluded from the modern Life List. The backend must
+be running the version with the AviSys import API.

@@ -63,6 +63,18 @@ enum Smoke {
             throw Failure(message: "Overwrote a sighting on conflict")
         } catch JournalError.syncConflict {}
 
+        var archived = JournalState()
+        let historical = Sighting(id: UUID().uuidString, speciesId: nil, catalogVersion: catalog.version,
+            observedTime: nil, enteredAt: first.enteredAt, observedOn: "1999-05-12", location: "Test park",
+            count: nil, notes: nil, provenance: SightingProvenance(source: "avisys6", sourceRecordId: "9",
+                originalTaxonomy: .init(version: nil, taxonCode: "10", commonName: "Historical bird",
+                    scientificName: "Aves historica")))
+        try archived.merge([historical])
+        try archived.save(to: directory.appendingPathComponent("history.json"))
+        let reopened = try JournalState.load(from: directory.appendingPathComponent("history.json"))
+        try check(reopened.sightings == [historical], "Original identification did not survive offline storage")
+        try check(reopened.lifeList.isEmpty, "Unresolved historical sightings inflated the modern life list")
+
         let notebook = UUID().uuidString
         let origin = "https://example.com"
         try state.validateNotebook(server: origin, notebookId: notebook)

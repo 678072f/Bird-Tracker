@@ -20,8 +20,8 @@ struct SightingDetail: View {
     var body: some View {
         JournalPage {
             JournalBanner(eyebrow: "FIELD JOURNAL · SIGHTING",
-                          title: bird?.commonName ?? "Unresolved historical species",
-                          subtitle: bird?.scientificName ?? "This species isn’t in the local catalog.") {
+                          title: bird?.commonName ?? sighting.provenance?.originalTaxonomy?.commonName ?? "Unresolved historical species",
+                          subtitle: bird?.scientificName ?? sighting.provenance?.originalTaxonomy?.scientificName ?? "This species isn’t in the local catalog.") {
                 if pending {
                     Label("Waiting to sync", systemImage: "arrow.up.circle")
                         .font(.caption.weight(.semibold))
@@ -63,8 +63,13 @@ struct SightingDetail: View {
             JournalCard {
                 VStack(alignment: .leading, spacing: 13) {
                     Text("Taxonomy").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    detailRow(sighting.provenance == nil ? "Recorded under" : "Bird Tracker catalog",
+                    detailRow(sighting.provenance == nil ? "Recorded under" : (sighting.speciesId == nil ? "Reviewed against" : "Bird Tracker catalog"),
                               symbol: "books.vertical", value: sighting.catalogVersion)
+                    if sighting.speciesId == nil {
+                        Label("Historical identification only; not counted in the modern Life List.",
+                              systemImage: "clock.badge.questionmark")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     if let source = sighting.provenance {
                         let original = source.originalTaxonomy
                         let version = original?.version ?? "Version not recorded"

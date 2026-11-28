@@ -146,7 +146,7 @@ final class JournalStore {
             guard profile.notebookId == state.syncedNotebookId else { throw JournalError.differentNotebook }
             let remote = try await api.sightings()
             var knownLabels = state.historicalLabels
-            let missing = Dictionary(grouping: remote.filter { knownLabels[TaxonLabel($0)] == nil },
+            let missing = Dictionary(grouping: remote.filter { $0.speciesId != nil && knownLabels[TaxonLabel($0)] == nil },
                                      by: \.catalogVersion)
             for (version, sightings) in missing {
                 let list: Catalog
@@ -157,7 +157,7 @@ final class JournalStore {
                 }
                 let byId = Dictionary(uniqueKeysWithValues: list.species.map { ($0.id, $0) })
                 for sighting in sightings {
-                    guard let bird = byId[sighting.speciesId] else { throw JournalError.invalidResponse }
+                    guard let id = sighting.speciesId, let bird = byId[id] else { throw JournalError.invalidResponse }
                     knownLabels[TaxonLabel(sighting)] = bird
                 }
             }
@@ -187,6 +187,36 @@ final class JournalStore {
             latestVersion = try await api.latestVersion()
         }
     }
+
+    #if os(macOS)
+    func previewAviSys(_ files: AviSysFiles, version: String, notebook: String) async throws -> AviSysPreview {
+        try await importOperation(notebook: notebook) { api in
+            try await api.previewAviSys(files, version: version, notebook: notebook)
+        }
+    }
+
+    func commitAviSys(_ files: AviSysFiles, preview: AviSysPreview, version: String, notebook: String,
+                      dataset: String, mappings: [String: String], keepHistorical: Bool) async throws -> AviSysReceipt {
+        try await importOperation(notebook: notebook) { api in
+            try await api.commitAviSys(files, preview: preview, version: version, notebook: notebook,
+                                       dataset: dataset, mappings: mappings, keepHistorical: keepHistorical)
+        }
+    }
+
+    private func importOperation<T>(notebook: String, _ operation: (BirdAPI) async throws -> T) async throws -> T {
+        guard !isBusy else { throw AviSysImportError.syncBusy }
+        guard loadError == nil, state.syncedNotebookId == notebook else { throw JournalError.differentNotebook }
+        let address = try SyncAddress(server)
+        guard let token = try SyncKeychain.token(account: keychainAccount(address.url.absoluteString, notebook)),
+              !token.isEmpty else { throw JournalError.missingToken }
+        isBusy = true
+        defer { isBusy = false }
+        let api = BirdAPI(address: address, token: token)
+        let profile = try await api.profile()
+        guard profile.notebookId == notebook else { throw JournalError.differentNotebook }
+        return try await operation(api)
+    }
+    #endif
 
     func downloadCatalog() async {
         guard let target = availableUpdate else { return }

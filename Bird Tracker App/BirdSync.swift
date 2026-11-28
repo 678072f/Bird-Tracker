@@ -53,6 +53,7 @@ struct PairingReply: Decodable, Sendable {
 }
 
 struct BirdAPI {
+    private struct ErrorResponse: Decodable { let error: String }
     private struct VersionResponse: Decodable { let version: String }
     private struct SightingsResponse: Decodable { let sightings: [Sighting] }
 
@@ -130,7 +131,8 @@ struct BirdAPI {
     }
 
     func sightings() async throws -> [Sighting] {
-        let response: SightingsResponse = try await get(path: ["v1", "sightings"])
+        let response: SightingsResponse = try await exchange(path: ["v1", "sightings"], method: "GET", body: nil,
+            query: [URLQueryItem(name: "includeHistorical", value: "1")])
         return response.sightings
     }
 
@@ -139,6 +141,34 @@ struct BirdAPI {
                                                  body: JSONEncoder().encode(sighting))
         guard result.matchesUpload(sighting) else { throw JournalError.invalidResponse }
     }
+
+    #if os(macOS)
+    func previewAviSys(_ files: AviSysFiles, version: String, notebook: String) async throws -> AviSysPreview {
+        struct Request: Encodable {
+            let files: AviSysFiles
+            let catalogVersion: String
+            let notebookId: String
+        }
+        return try await exchange(path: ["v1", "import", "avisys", "preview"], method: "POST",
+            body: JSONEncoder().encode(Request(files: files, catalogVersion: version, notebookId: notebook)))
+    }
+
+    func commitAviSys(_ files: AviSysFiles, preview: AviSysPreview, version: String, notebook: String,
+                      dataset: String, mappings: [String: String], keepHistorical: Bool) async throws -> AviSysReceipt {
+        struct Request: Encodable {
+            let files: AviSysFiles
+            let catalogVersion: String
+            let notebookId: String
+            let fingerprint: String
+            let dataset: String
+            let mappings: [String: String]
+            let keepHistorical: Bool
+        }
+        return try await exchange(path: ["v1", "import", "avisys", "commit"], method: "POST",
+            body: JSONEncoder().encode(Request(files: files, catalogVersion: version, notebookId: notebook,
+                fingerprint: preview.fingerprint, dataset: dataset, mappings: mappings, keepHistorical: keepHistorical)))
+    }
+    #endif
 
     private func get<T: Decodable>(path: [String]) async throws -> T {
         try await exchange(path: path, method: "GET", body: nil)
@@ -160,7 +190,15 @@ struct BirdAPI {
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw JournalError.invalidResponse }
-        guard (200...299).contains(http.statusCode) else { throw JournalError.server(http.statusCode) }
+        guard (200...299).contains(http.statusCode) else {
+            #if os(macOS)
+            if path.prefix(3).elementsEqual(["v1", "import", "avisys"]),
+               let problem = try? JSONDecoder().decode(ErrorResponse.self, from: data) {
+                throw AviSysImportError.server(problem.error)
+            }
+            #endif
+            throw JournalError.server(http.statusCode)
+        }
         return try JSONDecoder().decode(T.self, from: data)
     }
 }

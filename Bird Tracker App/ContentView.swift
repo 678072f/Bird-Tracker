@@ -5,6 +5,7 @@ enum JournalTab: Hashable { case sightings, lifeList, sync }
 #if os(macOS)
 struct JournalActions {
     let logBird: (() -> Void)?
+    let importSightings: (() -> Void)?
     let find: () -> Void
     let showSightings: () -> Void
     let showLifeList: () -> Void
@@ -29,6 +30,9 @@ struct ContentView: View {
     let journal: JournalStore
     @Environment(\.scenePhase) private var phase
     @State private var showingNew = false
+    #if os(macOS)
+    @State private var showingImport = false
+    #endif
     @State private var tab: JournalTab = .sightings
     @State private var sightingQuery = ""
     @State private var speciesQuery = ""
@@ -77,6 +81,7 @@ struct ContentView: View {
         #if os(macOS)
         .focusedSceneValue(\.journalActions, JournalActions(
             logBird: canLog ? { showingNew = true } : nil,
+            importSightings: { showingImport = true },
             find: {
                 if tab == .sync { tab = .sightings }
                 Task { @MainActor in
@@ -89,6 +94,7 @@ struct ContentView: View {
             showSync: { tab = .sync },
             syncNow: canSync ? { syncNow() } : nil
         ))
+        .sheet(isPresented: $showingImport) { AviSysImportView(journal: journal) }
         #endif
         .sheet(isPresented: $showingNew) {
             if let catalog = journal.catalog {
@@ -117,7 +123,9 @@ struct ContentView: View {
         let filtered = records.filter { record in
             guard !query.isEmpty else { return true }
             let bird = journal.state.historicalLabels[TaxonLabel(record)]
-            return [bird?.commonName, bird?.scientificName, record.location, record.notes, record.observedOn]
+            let original = record.provenance?.originalTaxonomy
+            return [bird?.commonName, bird?.scientificName, original?.commonName, original?.scientificName,
+                    record.location, record.notes, record.observedOn]
                 .compactMap { $0 }.contains { $0.localizedStandardContains(query) }
         }
         return JournalPage {
@@ -156,12 +164,13 @@ struct ContentView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(filtered) { sighting in
                                 let bird = journal.state.historicalLabels[TaxonLabel(sighting)]
+                                let original = sighting.provenance?.originalTaxonomy
                                 NavigationLink {
                                     SightingDetail(sighting: sighting, bird: bird,
                                                    pending: journal.state.pending.contains(sighting.id))
                                 } label: {
-                                    JournalRow(name: bird?.commonName ?? "Unresolved historical species",
-                                               scientificName: bird?.scientificName,
+                                    JournalRow(name: bird?.commonName ?? original?.commonName ?? "Unresolved historical species",
+                                               scientificName: bird?.scientificName ?? original?.scientificName,
                                                metadata: sightingSummary(sighting),
                                                pending: journal.state.pending.contains(sighting.id),
                                                opensDetail: true)
