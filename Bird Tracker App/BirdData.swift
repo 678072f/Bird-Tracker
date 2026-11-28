@@ -29,6 +29,27 @@ struct Catalog: Codable, Sendable {
     }
 }
 
+struct SightingProvenance: Codable, Equatable, Sendable {
+    struct Taxonomy: Codable, Equatable, Sendable {
+        let version: String?
+        let taxonCode: String?
+        let commonName: String?
+        let scientificName: String?
+    }
+
+    let source: String
+    let sourceRecordId: String?
+    let originalTaxonomy: Taxonomy?
+
+    var displaySource: String {
+        switch source {
+        case "avisys6": return "AviSys"
+        case "ebird": return "eBird"
+        default: return source
+        }
+    }
+}
+
 struct Sighting: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let speciesId: String
@@ -41,6 +62,7 @@ struct Sighting: Codable, Identifiable, Equatable, Sendable {
     let notes: String?
     var locationId: String? = nil
     var revision: Int? = nil
+    var provenance: SightingProvenance? = nil
 
     func matchesUpload(_ other: Sighting) -> Bool {
         var left = self

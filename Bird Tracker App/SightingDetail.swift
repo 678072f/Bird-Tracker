@@ -56,7 +56,27 @@ struct SightingDetail: View {
                 VStack(alignment: .leading, spacing: 13) {
                     Text("Journal record").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     detailRow("Entered", symbol: "square.and.pencil", value: enteredAtLabel)
-                    detailRow("Species catalog", symbol: "books.vertical", value: sighting.catalogVersion)
+                }
+                .padding(18)
+            }
+
+            JournalCard {
+                VStack(alignment: .leading, spacing: 13) {
+                    Text("Taxonomy").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    detailRow(sighting.provenance == nil ? "Recorded under" : "Bird Tracker catalog",
+                              symbol: "books.vertical", value: sighting.catalogVersion)
+                    if let source = sighting.provenance {
+                        let original = source.originalTaxonomy
+                        let version = original?.version ?? "Version not recorded"
+                        detailRow("Original taxonomy source", symbol: "clock.arrow.circlepath",
+                                  value: "\(source.displaySource) · \(version)")
+                        if let name = original?.commonName {
+                            detailRow("Original common name", symbol: "bird", value: name)
+                        }
+                        if let name = original?.scientificName {
+                            detailRow("Original scientific name", symbol: "textformat", value: name)
+                        }
+                    }
                 }
                 .padding(18)
             }
