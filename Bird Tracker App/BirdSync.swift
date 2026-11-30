@@ -208,7 +208,7 @@ struct BirdAPI {
         }
         return try await exchange(path: ["v1", "import", "avisys"] + (reconcile ? ["reconcile", "commit"] : ["commit"]), method: "POST",
             body: JSONEncoder().encode(Request(files: files, catalogVersion: version, notebookId: notebook,
-                fingerprint: preview.fingerprint, dataset: dataset, mappings: mappings, keepHistorical: keepHistorical, matchPlan: matchPlan)))
+                fingerprint: preview.fingerprint, dataset: dataset, mappings: mappings, matchPlan: matchPlan, keepHistorical: keepHistorical)))
     }
     #endif
 
