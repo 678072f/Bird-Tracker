@@ -194,18 +194,43 @@ final class JournalStore {
         }
     }
 
+    func reconcileSighting(_ sighting: Sighting, as species: Species, version: String) async throws {
+        guard !isBusy else { throw JournalError.syncInProgress }
+        guard loadError == nil, let notebook = state.syncedNotebookId else { throw JournalError.missingToken }
+        guard sighting.speciesId == nil else { throw JournalError.syncConflict }
+        let address = try SyncAddress(server)
+        guard let token = try SyncKeychain.token(account: keychainAccount(address.url.absoluteString, notebook)),
+              !token.isEmpty else { throw JournalError.missingToken }
+        isBusy = true
+        defer { isBusy = false }
+        let api = BirdAPI(address: address, token: token)
+        let profile = try await api.profile()
+        guard profile.notebookId == notebook else { throw JournalError.differentNotebook }
+        guard try await api.latestVersion() == version else { throw JournalError.syncConflict }
+        let saved = try await api.reconcileSighting(sighting, species: species, version: version)
+        guard saved.id == sighting.id, saved.speciesId == species.id, saved.catalogVersion == version else {
+            throw JournalError.invalidResponse
+        }
+        var next = state
+        next.historicalLabels[TaxonLabel(saved)] = species
+        if let index = next.sightings.firstIndex(where: { $0.id == saved.id }) {
+            next.sightings[index] = saved
+        }
+        try persist(next)
+    }
+
     #if os(macOS)
-    func previewAviSys(_ files: AviSysFiles, version: String, notebook: String) async throws -> AviSysPreview {
+    func previewAviSys(_ files: AviSysFiles, version: String, notebook: String, reconcile: Bool) async throws -> AviSysPreview {
         try await importOperation(notebook: notebook) { api in
-            try await api.previewAviSys(files, version: version, notebook: notebook)
+            try await api.previewAviSys(files, version: version, notebook: notebook, reconcile: reconcile)
         }
     }
 
     func commitAviSys(_ files: AviSysFiles, preview: AviSysPreview, version: String, notebook: String,
-                      dataset: String, mappings: [String: String], keepHistorical: Bool) async throws -> AviSysReceipt {
+                      dataset: String, mappings: [String: String?], keepHistorical: Bool, reconcile: Bool) async throws -> AviSysReceipt {
         try await importOperation(notebook: notebook) { api in
             try await api.commitAviSys(files, preview: preview, version: version, notebook: notebook,
-                                       dataset: dataset, mappings: mappings, keepHistorical: keepHistorical)
+                                       dataset: dataset, mappings: mappings, keepHistorical: keepHistorical, reconcile: reconcile)
         }
     }
 

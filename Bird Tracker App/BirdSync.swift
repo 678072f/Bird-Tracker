@@ -173,31 +173,42 @@ struct BirdAPI {
         guard result.matchesUpload(sighting) else { throw JournalError.invalidResponse }
     }
 
+    func reconcileSighting(_ sighting: Sighting, species: Species, version: String) async throws -> Sighting {
+        guard let revision = sighting.revision else { throw JournalError.invalidResponse }
+        return try await exchange(path: ["v1", "sightings", sighting.id], method: "PATCH",
+            body: JSONEncoder().encode(["speciesId": species.id, "catalogVersion": version]), revision: revision)
+    }
+
     #if os(macOS)
-    func previewAviSys(_ files: AviSysFiles, version: String, notebook: String) async throws -> AviSysPreview {
+    func previewAviSys(_ files: AviSysFiles, version: String, notebook: String, reconcile: Bool) async throws -> AviSysPreview {
         struct Request: Encodable {
             let files: AviSysFiles
             let catalogVersion: String
             let notebookId: String
         }
-        return try await exchange(path: ["v1", "import", "avisys", "preview"], method: "POST",
+        return try await exchange(path: ["v1", "import", "avisys"] + (reconcile ? ["reconcile", "preview"] : ["preview"]), method: "POST",
             body: JSONEncoder().encode(Request(files: files, catalogVersion: version, notebookId: notebook)))
     }
 
     func commitAviSys(_ files: AviSysFiles, preview: AviSysPreview, version: String, notebook: String,
-                      dataset: String, mappings: [String: String], keepHistorical: Bool) async throws -> AviSysReceipt {
+                      dataset: String, mappings: [String: String?], keepHistorical: Bool, reconcile: Bool) async throws -> AviSysReceipt {
         struct Request: Encodable {
             let files: AviSysFiles
             let catalogVersion: String
             let notebookId: String
             let fingerprint: String
             let dataset: String
-            let mappings: [String: String]
+            let mappings: [String: String?]
+            let useAutoMatches = true
+            let matchPlan: String
             let keepHistorical: Bool
         }
-        return try await exchange(path: ["v1", "import", "avisys", "commit"], method: "POST",
+        guard let matchPlan = preview.matchPlan else {
+            throw AviSysImportError.serverUpdateRequired
+        }
+        return try await exchange(path: ["v1", "import", "avisys"] + (reconcile ? ["reconcile", "commit"] : ["commit"]), method: "POST",
             body: JSONEncoder().encode(Request(files: files, catalogVersion: version, notebookId: notebook,
-                fingerprint: preview.fingerprint, dataset: dataset, mappings: mappings, keepHistorical: keepHistorical)))
+                fingerprint: preview.fingerprint, dataset: dataset, mappings: mappings, keepHistorical: keepHistorical, matchPlan: matchPlan)))
     }
     #endif
 

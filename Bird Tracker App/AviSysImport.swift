@@ -1,6 +1,7 @@
 import Foundation
 
 enum AviSysImportError: LocalizedError {
+    case serverUpdateRequired
     case missingFile(String)
     case tooLarge
     case syncBusy
@@ -8,6 +9,7 @@ enum AviSysImportError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .serverUpdateRequired: return "Update the Bird Tracker server before applying AviSys matches."
         case .missingFile(let name): return "Select the dataset folder containing \(name)."
         case .tooLarge: return "The three AviSys files must total 12 MB or less."
         case .syncBusy: return "The notebook is syncing. Try again when sync finishes."
@@ -55,11 +57,14 @@ struct AviSysPreview: Decodable, Sendable {
         let scientificName: String?
         let candidateSpeciesIds: [String]
         let sightingCount: Int
+        let automaticSpeciesId: String?
 
         var id: Int { code }
         var label: String { commonName ?? scientificName ?? "Unknown taxon \(code)" }
     }
 
+    let sourceChecklist: String?
+    let matchPlan: String?
     let fingerprint: String
     let sightingCount: Int
     let placeCount: Int
@@ -73,4 +78,6 @@ struct AviSysReceipt: Decodable, Sendable {
     let historical: Int
     let resolved: Int
     let skipped: Int
+    let autoMatched: Int?
+    let needsReview: Int?
 }

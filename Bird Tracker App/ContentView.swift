@@ -30,6 +30,7 @@ extension FocusedValues {
 struct ContentView: View {
     let journal: JournalStore
     @Environment(\.scenePhase) private var phase
+    @State private var needsReviewOnly = false
     @State private var showingNew = false
     #if os(macOS)
     @State private var showingImport = false
@@ -139,7 +140,9 @@ struct ContentView: View {
             return sighting.locationId.map { scopedIDs.contains($0) } ?? false
         }
         let query = sightingQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reviewCount = records.count(where: { $0.speciesId == nil })
         let filtered = records.filter { record in
+            if needsReviewOnly && record.speciesId != nil { return false }
             guard !query.isEmpty else { return true }
             let bird = journal.state.historicalLabels[TaxonLabel(record)]
             let original = record.provenance?.originalTaxonomy
@@ -168,6 +171,9 @@ struct ContentView: View {
                 }
             } else {
                 resultsHeader("Sightings", count: records.count)
+                if reviewCount > 0 || needsReviewOnly {
+                    Toggle("Needs Review (\(reviewCount))", isOn: $needsReviewOnly)
+                }
                 if let placeScope {
                     HStack {
                         Label(directory[placeScope.id].map { directory.path(for: $0) } ?? placeScope.name,
@@ -196,12 +202,12 @@ struct ContentView: View {
                                 let bird = journal.state.historicalLabels[TaxonLabel(sighting)]
                                 let original = sighting.provenance?.originalTaxonomy
                                 NavigationLink {
-                                    SightingDetail(sighting: sighting, bird: bird,
+                                    SightingDetail(journal: journal, sighting: sighting, bird: bird,
                                                    pending: journal.state.pending.contains(sighting.id))
                                 } label: {
                                     JournalRow(name: bird?.commonName ?? original?.commonName ?? "Unresolved historical species",
                                                scientificName: bird?.scientificName ?? original?.scientificName,
-                                               metadata: sightingSummary(sighting),
+                                               metadata: (sighting.speciesId == nil ? "Needs Review · " : "") + sightingSummary(sighting),
                                                pending: journal.state.pending.contains(sighting.id),
                                                opensDetail: true)
                                 }.buttonStyle(.plain)

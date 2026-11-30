@@ -2,6 +2,12 @@ import Foundation
 import SwiftUI
 
 struct SightingDetail: View {
+    let journal: JournalStore
+    @State private var showingReview = false
+    @State private var reviewSearch = ""
+    @State private var choice: Species?
+    @State private var reviewError: String?
+    @State private var saving = false
     let sighting: Sighting
     let bird: Species?
     let pending: Bool
@@ -66,8 +72,13 @@ struct SightingDetail: View {
                     detailRow(sighting.provenance == nil ? "Recorded under" : (sighting.speciesId == nil ? "Reviewed against" : "Bird Tracker catalog"),
                               symbol: "books.vertical", value: sighting.catalogVersion)
                     if sighting.speciesId == nil {
-                        Label("Historical identification only; not counted in the modern Life List.",
-                              systemImage: "clock.badge.questionmark")
+                        Label("Needs Review", systemImage: "clock.badge.questionmark").font(.subheadline.weight(.semibold))
+                        Text("The original identification is preserved. This sighting is not yet counted in the modern Life List.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("Reconcile Identification…") { showingReview = true }
+                            .disabled(journal.catalog == nil || journal.notebookName == nil || pending)
+                    } else if sighting.provenance != nil {
+                        Label("Matched to catalog", systemImage: "checkmark.seal")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if let source = sighting.provenance {
@@ -86,10 +97,73 @@ struct SightingDetail: View {
                 .padding(18)
             }
         }
+        .sheet(isPresented: $showingReview, onDismiss: {
+            reviewSearch = ""; choice = nil; reviewError = nil
+        }) {
+            if let catalog = journal.catalog {
+                NavigationStack {
+                    reviewPicker(catalog)
+                        .navigationTitle("Reconcile Identification")
+                }
+                .interactiveDismissDisabled(saving)
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 370)
+                #endif
+            }
+        }
         .navigationTitle("Sighting")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+    }
+
+    private func reviewPicker(_ catalog: Catalog) -> some View {
+        let original = sighting.provenance?.originalTaxonomy
+        let proposed = reviewSearch.isEmpty ? catalog.species.filter { species in
+            (original?.scientificName?.caseInsensitiveCompare(species.scientificName) == .orderedSame)
+                || (original?.commonName?.caseInsensitiveCompare(species.commonName) == .orderedSame)
+        } : catalog.search(reviewSearch)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Original: \(original?.commonName ?? original?.scientificName ?? "Unknown")")
+                .font(.headline)
+            Text("Choose only if you can identify this sighting under the current catalog. The original name will remain on the record.")
+                .foregroundStyle(.secondary)
+            TextField("Search common or scientific name", text: $reviewSearch).textFieldStyle(.roundedBorder)
+            if proposed.isEmpty { Text("No suggestions. Try searching the catalog.").foregroundStyle(.secondary) }
+            List(proposed) { species in
+                Button {
+                    choice = species
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(species.commonName)
+                            Text(species.scientificName).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if choice?.id == species.id { Image(systemName: "checkmark") }
+                    }
+                }.buttonStyle(.plain)
+            }
+            if let reviewError { Text(reviewError).foregroundStyle(.red) }
+            HStack {
+                Button("Cancel") { showingReview = false }.disabled(saving)
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Save Identification") {
+                    guard let choice else { return }
+                    saving = true
+                    Task { @MainActor in
+                        defer { saving = false }
+                        do {
+                            try await journal.reconcileSighting(sighting, as: choice, version: catalog.version)
+                            showingReview = false
+                        } catch {
+                            reviewError = error.localizedDescription
+                        }
+                    }
+                }.buttonStyle(.borderedProminent).disabled(choice == nil || saving)
+            }
+        }.padding()
     }
 
     private func detailRow(_ label: String, symbol: String, value: String) -> some View {

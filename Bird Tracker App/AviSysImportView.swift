@@ -8,6 +8,7 @@ struct AviSysImportView: View {
     let journal: JournalStore
     @Environment(\.dismiss) private var dismiss
     @State private var selecting = false
+    @State private var reconcile = false
     @State private var working = false
     @State private var confirming = false
     @State private var problem: String?
@@ -16,8 +17,7 @@ struct AviSysImportView: View {
     @State private var dataset = ""
     @State private var filter = ""
     @State private var onlyUnmapped = true
-    @State private var keepHistorical = true
-    @State private var mappings: [String: String] = [:]
+    @State private var mappings: [String: String?] = [:]
     @State private var editing: AviSysPreview.Taxon?
     @State private var speciesQuery = ""
 
@@ -32,10 +32,10 @@ struct AviSysImportView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text("Import AviSys Sightings").font(.title2.bold())
+            Text(reconcile ? "Reconcile Existing AviSys Sightings" : "Import AviSys Sightings").font(.title2.bold())
             if let receipt {
-                ContentUnavailableView("Import complete", systemImage: "checkmark.circle", description:
-                    Text("\(receipt.added) added, \(receipt.unchanged) already present, \(receipt.skipped) skipped, \(receipt.resolved) historical identifications resolved. \(receipt.historical) of the additions keep their historical identification only."))
+                ContentUnavailableView(reconcile ? "Reconciliation complete" : "Import complete", systemImage: "checkmark.circle", description:
+                    Text("\(receipt.added) added · \(receipt.resolved) existing sightings linked · \(receipt.autoMatched ?? 0) automatically linked · \(receipt.needsReview ?? receipt.historical) still need review."))
             } else {
                 if let review = session {
                     reviewContent(review)
@@ -45,8 +45,11 @@ struct AviSysImportView: View {
                         Text("Destination: \(notebook)").font(.headline)
                         Text("The three files are sent to your connected Bird Tracker server for preview. Nothing is saved until you confirm.")
                             .foregroundStyle(.secondary)
-                        Button("Choose Dataset Folder…") { selecting = true }
-                            .disabled(working || journal.catalog == nil)
+                        HStack {
+                            Button("Choose Dataset Folder…") { reconcile = false; selecting = true }
+                            Button("Reconcile Existing…") { reconcile = true; selecting = true }
+                        }
+                        .disabled(working || journal.catalog == nil)
                     } else {
                         Text("Connect to the notebook you want to import into before continuing.")
                             .foregroundStyle(.secondary)
@@ -60,9 +63,9 @@ struct AviSysImportView: View {
                 Button(receipt == nil ? "Close" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
                     .disabled(working)
                 if let review = session, receipt == nil {
-                    Button("Import Sightings…") { confirming = true }
+                    Button(reconcile ? "Apply Matches…" : "Import Sightings…") { confirming = true }
                         .buttonStyle(.borderedProminent)
-                        .disabled(working || dataset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        .disabled(working || (!reconcile && dataset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                                   || reviewedTotal(review) == 0)
                 }
             }
@@ -76,12 +79,14 @@ struct AviSysImportView: View {
             case .failure(let error): problem = error.localizedDescription
             }
         }
-        .alert("Import into \(session?.notebook ?? "this notebook")?", isPresented: $confirming) {
+        .alert(reconcile ? "Link existing sightings?" : "Import into \(session?.notebook ?? "this notebook")?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
-            Button("Import") { Task { await commit() } }
+            Button(reconcile ? "Apply Matches" : "Import") { Task { await commit() } }
         } message: {
             if let review = session {
-                Text("Save up to \(reviewedTotal(review)) sightings. The source files won’t be changed. Unchanged records are skipped. Use the same dataset label for later copies of this dataset.")
+                Text(reconcile
+                    ? "Link \(reviewedTotal(review)) existing sightings to the current taxonomy. This will not add new sightings or change your original observations."
+                    : "Save up to \(reviewedTotal(review)) sightings. Uncertain matches keep their original identification for review. The source files won’t change.")
             }
         }
         .sheet(item: $editing) { taxon in
@@ -97,16 +102,22 @@ struct AviSysImportView: View {
             if review.preview.warningCount > 0 {
                 Text("\(review.preview.warningCount) sightings have format warnings. If essential data can’t be preserved, the server will stop the import.").foregroundStyle(.orange)
             }
-            TextField("Dataset label (keep this the same for repeat imports)", text: $dataset)
-            Text("A matching name is a suggestion, not proof that the species definition is unchanged.")
+            if !reconcile { TextField("Dataset label (keep this the same for repeat imports)", text: $dataset) }
+            if let source = review.preview.sourceChecklist {
+                Text("Automatic matches checked against \(source).").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("No verified crosswalk is installed for these files and this taxonomy version.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Choices here apply to every sighting of that original taxon. If a split could affect sightings differently, leave them for individual review in Sightings.")
                 .font(.caption).foregroundStyle(.secondary)
-            Toggle("Keep unassigned sightings under their original names", isOn: $keepHistorical)
+
             HStack {
                 TextField("Find an original bird name or code", text: $filter)
-                Toggle("Unassigned only", isOn: $onlyUnmapped)
+                Toggle("Needs review only", isOn: $onlyUnmapped)
             }
             let filtered = review.preview.taxa.filter { taxon in
-                (!onlyUnmapped || mappings[String(taxon.code)] == nil)
+                (!onlyUnmapped || choice(for: taxon) == nil)
                 && (filter.isEmpty || taxon.label.localizedStandardContains(filter)
                     || (taxon.scientificName?.localizedStandardContains(filter) ?? false)
                     || String(taxon.code) == filter)
@@ -119,8 +130,13 @@ struct AviSysImportView: View {
                         Text("\(taxon.sightingCount) sightings").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let choice = mappings[String(taxon.code)].flatMap({ review.byID[$0] }) {
-                        Text(choice.commonName).foregroundStyle(.secondary)
+                    if let choice = choice(for: taxon).flatMap({ review.byID[$0] }) {
+                        VStack(alignment: .trailing) {
+                            Text(choice.commonName)
+                            if mappings[String(taxon.code)] == nil {
+                                Text("Automatic match").font(.caption)
+                            }
+                        }.foregroundStyle(.secondary)
                     } else if taxon.candidateSpeciesIds.count == 1,
                               let suggestion = taxon.candidateSpeciesIds.first.flatMap({ review.byID[$0] }) {
                         Button("Use \(suggestion.commonName)") { mappings[String(taxon.code)] = suggestion.id }
@@ -129,7 +145,7 @@ struct AviSysImportView: View {
                 }
             }
             .frame(height: 280)
-            Text("\(review.preview.taxa.filter { mappings[String($0.code)] != nil }.map(\.sightingCount).reduce(0, +)) sightings assigned a modern identification")
+            Text("\(review.preview.taxa.filter { choice(for: $0) != nil }.map(\.sightingCount).reduce(0, +)) sightings assigned a modern identification")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .disabled(working)
@@ -153,16 +169,21 @@ struct AviSysImportView: View {
                 }.buttonStyle(.plain)
             }.frame(height: 240)
             HStack {
-                Button("Keep Original Only") { mappings.removeValue(forKey: String(taxon.code)); editing = nil }
+                Button("Keep Original Only") { mappings.updateValue(nil, forKey: String(taxon.code)); editing = nil }
                 Spacer()
                 Button("Cancel") { editing = nil }.keyboardShortcut(.cancelAction)
             }
         }.padding().frame(width: 480)
     }
 
+    private func choice(for taxon: AviSysPreview.Taxon) -> String? {
+        if let override = mappings[String(taxon.code)] { return override }
+        return taxon.automaticSpeciesId
+    }
+
     private func reviewedTotal(_ review: Review) -> Int {
-        keepHistorical ? review.preview.sightingCount
-            : review.preview.taxa.filter { mappings[String($0.code)] != nil }.map(\.sightingCount).reduce(0, +)
+        !reconcile ? review.preview.sightingCount
+            : review.preview.taxa.filter { choice(for: $0) != nil }.map(\.sightingCount).reduce(0, +)
     }
 
     private func read(_ folder: URL) async {
@@ -177,7 +198,7 @@ struct AviSysImportView: View {
                 defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
                 return try AviSysFiles.read(from: folder)
             }.value
-            let result = try await journal.previewAviSys(files, version: catalog.version, notebook: notebookID)
+            let result = try await journal.previewAviSys(files, version: catalog.version, notebook: notebookID, reconcile: reconcile)
             session = Review(files: files, preview: result, catalog: catalog, notebookID: notebookID,
                              notebook: notebook, byID: Dictionary(uniqueKeysWithValues: catalog.species.map { ($0.id, $0) }))
             dataset = folder.lastPathComponent
@@ -191,7 +212,7 @@ struct AviSysImportView: View {
         problem = nil
         do {
             receipt = try await journal.commitAviSys(review.files, preview: review.preview, version: review.catalog.version,
-                notebook: review.notebookID, dataset: dataset, mappings: mappings, keepHistorical: keepHistorical)
+                notebook: review.notebookID, dataset: dataset, mappings: mappings, keepHistorical: true, reconcile: reconcile)
             await journal.sync()
         } catch { problem = error.localizedDescription }
     }
